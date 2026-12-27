@@ -1,0 +1,47 @@
+namespace orbit
+
+test "empty entries and invisible bounds produce no tiles" {
+    assert treemap([], 600.0, 400.0).len() == 0
+    assert treemap([0, 0], 600.0, 400.0).len() == 0
+    assert treemap([8], 0.0, 400.0).len() == 0
+    assert treemap([8], 600.0, -1.0).len() == 0
+    let tiles = treemap([8, 0], 600.0, 400.0)
+    assert tiles.len() == 1 && tiles[0].count == 1
+    assert tiles[0].w == 600.0 && tiles[0].h == 400.0
+}
+
+test "tiles cover the viewport in proportion to their sizes" {
+    let sizes: Vec<u64> = [40, 23, 12, 10, 7, 5, 3]
+    for width in [400.0f64, 600.0, 900.0] {
+        let tiles = treemap(sizes, width, 600.0)
+        assert tiles.len() == sizes.len()
+        for i in 0..tiles.len() {
+            let a = tiles[i]
+            assert a.index == i && a.count == 1
+            assert a.x >= 0.0 && a.y >= 0.0
+            assert a.x + a.w <= width + 1.0e-6 && a.y + a.h <= 600.0 + 1.0e-6
+            assert (a.w * a.h - sizes[i].to_f64() * width * 6.0).abs() < 1.0e-6
+            for j in 0..i {
+                let b = tiles[j]
+                assert a.x >= b.x + b.w - 1.0e-6 || a.y >= b.y + b.h - 1.0e-6
+            }
+        }
+    }
+}
+
+test "small entries occupy a single proportional tail tile" {
+    let tiles = treemap([997, 2, 1, 0], 1000.0, 400.0)
+    assert tiles.len() == 2
+    assert tiles[1].index == 1 && tiles[1].count == 2
+    assert tiles[1].w == 3.0 && tiles[1].h == 400.0
+}
+
+test "a large directory keeps every positive entry within the tile budget" {
+    let sizes: Vec<u64> = [1 for i in 0..100u64]
+    let tiles = treemap(sizes, 800.0, 500.0)
+    assert tiles.len() == MAX_TILES
+    let tail = tiles[MAX_TILES - 1]
+    assert tail.index == MAX_TILES - 1
+    assert tail.index + tail.count == sizes.len()
+    assert (tail.w * tail.h - tail.count.to_f64() * 4000.0).abs() < 1.0e-6
+}

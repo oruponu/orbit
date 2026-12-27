@@ -1,0 +1,76 @@
+namespace orbit
+
+@derive(Copy)
+struct Tile {
+    x: f64 = 0.0
+    y: f64 = 0.0
+    w: f64
+    h: f64
+    index: u64 = 0
+    count: u64
+}
+
+priv const MAX_TILES: u64 = 32
+
+fn treemap(sizes: Vec<u64>, width: f64, height: f64) -> Vec<Tile> {
+    if width <= 0.0 || height <= 0.0 { return [] }
+    let count = 0u64
+    let total: f64 = 0.0
+    for size in sizes {
+        if size == 0 { break }
+        count += 1
+        total += size.to_f64()
+    }
+    if count == 0 { return [] }
+
+    // Keep small entries together without changing the area of larger tiles.
+    let weights: Vec<f64> = []
+    for i in 0..count {
+        let weight = sizes[i].to_f64()
+        let share = weight / total
+        if i == MAX_TILES - 1 || (i > 0 && share < 0.005 && share * width * height < 2400.0) {
+            let tail: f64 = 0.0
+            for j in i..count { tail += sizes[j].to_f64() }
+            weights.push(tail)
+            break
+        }
+        weights.push(weight)
+    }
+    let tiles: Vec<Tile> = []
+    split_tiles(weights, Tile { w: width, h: height, count }, mut tiles)
+    move tiles
+}
+
+priv fn split_tiles(weights: Vec<f64>, area: Tile, mut tiles: Vec<Tile>) {
+    if area.count == 1 || area.index == weights.len() - 1 {
+        tiles.push(area)
+        return
+    }
+    let end = std.num.min(area.index + area.count, weights.len())
+    let total: f64 = 0.0
+    for i in area.index..end { total += weights[i] }
+
+    // Split the longer axis at the entry boundary closest to half the weight.
+    let mid = area.index + 1
+    let first = weights[area.index]
+    for i in mid..(end - 1) {
+        if 2.0 * first + weights[i] > total { break }
+        first += weights[i]
+        mid += 1
+    }
+    let second: f64 = 0.0
+    for i in mid..end { second += weights[i] }
+    let a = Tile { count: mid - area.index, ..area }
+    let b = Tile { index: mid, count: area.count - a.count, ..area }
+    if area.w >= area.h {
+        a.w = area.w * first / total
+        b.x += a.w
+        b.w = area.w * second / total
+    } else {
+        a.h = area.h * first / total
+        b.y += a.h
+        b.h = area.h * second / total
+    }
+    split_tiles(weights, a, mut tiles)
+    split_tiles(weights, b, mut tiles)
+}
