@@ -1,0 +1,50 @@
+<div align="center">
+  <img src="orbit.ico" width="72" alt="">
+
+# Orbit
+
+A read-only disk usage visualizer for Windows, built with [Blood](https://github.com/anomalyco/blood).
+</div>
+
+Choose a folder to see what takes up space. Each rectangle represents a file or an entire subfolder. Larger areas mean more bytes. Switch to the extension view to compare file types across the whole tree.
+
+## Build and run
+
+Use Windows x64 with Git, PowerShell, [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24), LLVM with Clang and LLD, Visual Studio C++ Build Tools and a Windows SDK. See the [Blood Windows setup guide](https://github.com/anomalyco/blood/blob/v0.0.24/docs/windows-bootstrap.md) for installation details.
+
+```powershell
+git clone https://github.com/oruponu/orbit.git
+Set-Location orbit
+blood pkg fetch --frozen
+New-Item -ItemType Directory -Force build | Out-Null
+blood build orbit.main --release --frozen -o build/Orbit.exe
+.\build\Orbit.exe
+```
+
+The interface is in Japanese. Select **フォルダーを選択** or pass a path directly, for example `.\build\Orbit.exe .` to scan the current directory.
+
+## Explore a folder
+
+| Action | Control |
+| --- | --- |
+| Choose a folder | Ctrl+O |
+| Enter a subfolder | Click its tile or its row marked with › |
+| Go up one level | Backspace |
+| Refresh the scan | F5 |
+| Stop scanning or clear a file selection | Esc |
+| Locate an item in Explorer | Select a file and click **エクスプローラーで表示** |
+| Switch between items and extensions | **項目別** / **拡張子別** |
+
+The map groups small items to keep the display readable. The paged list includes zero-byte entries and individual items from grouped tiles. The extension view shows the five largest groups and combines the rest under **その他**.
+
+Orbit reads directory entries and file metadata. It sums logical file sizes in binary units, counts hard links once per path, and skips symbolic links, junctions and inaccessible entries. The skipped count appears beside the total. Physical disk allocation can differ, especially for sparse or compressed files.
+
+## Development
+
+```powershell
+blood check --frozen
+blood lint --frozen
+blood test --frozen --engine native
+```
+
+The scanner processes bounded batches of file metadata in parallel and yields between batches to keep the UI responsive. A slow filesystem call can delay cancellation. The scanner, treemap layout and interface are written in Blood. A small [Windows bridge](windows.c) provides the system folder picker and Explorer integration.
