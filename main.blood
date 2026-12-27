@@ -9,9 +9,11 @@ enum Msg {
 struct State {
     path: str = ""
     scan: Scan = Scan {}
+    sizes: Vec<u64> = []
     target: str = ""
     work: ScanWork = ScanWork {}
     generation: u64 = 0
+    ticks: u64 = 0
     selected: Option<u64> = .None
     types: bool = false
     page: u64 = 0
@@ -25,6 +27,7 @@ fn parent_of(path: str) -> str {
 fn begin(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) {
     if path.len == 0 { return }
     s.generation += 1
+    s.ticks = 0
     s.target = path.clone()
     s.work = start_scan(path)
     s.notice = ""
@@ -35,6 +38,7 @@ fn advance(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.tasks.Tasks, std.sy
     let start = std.perf.now_ns()
     while !scan_step(mut s.work, 64) {
         if std.perf.now_ns() - start >= 12000000 {
+            s.ticks += 1
             cmds.after(std.time.millis(1), .Step(s.generation))
             return
         }
@@ -42,6 +46,7 @@ fn advance(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.tasks.Tasks, std.sy
     if s.work.result.ok {
         s.path = s.target.clone()
         s.scan = s.work.result
+        s.sizes = tile_weights(s.scan)
         s.selected = .None
         s.page = 0
         s.types = false
@@ -101,7 +106,10 @@ fn update(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.tasks.Task
             s.types = false
         }
         .Items => s.types = false
-        .Types => s.types = true
+        .Types => {
+            s.types = true
+            s.selected = .None
+        }
         .Reveal => {
             let path = match s.selected {
                 .Some(i) => std.path.join_in(std.path.host_flavor(), s.path, s.scan.entries[i].name)

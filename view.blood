@@ -94,6 +94,8 @@ fn status(mut v: ui.View<Msg>, s: State, width: f32) {
                 let e: view Entry = s.scan.entries[i]
                 label(mut v, "file", short_text(e.name, width - 340.0, 14.0), 14.0, INK, true)
                 label(mut v, "size", size_text(e.bytes), 13.0, MINT, true)
+            } else if s.types && width >= 550.0 {
+                label(mut v, "hint", "使用量の上位5種類とその他の拡張子", 13.0, DIM, false)
             } else if width >= 700.0 {
                 label(mut v, "hint", "フォルダーをクリックして移動   /   Backspace で上の階層へ", 13.0, DIM, false)
             }
@@ -110,6 +112,13 @@ fn progress(mut v: ui.View<Msg>, s: State, width: f32) {
     v.col("progress", ui.Box { h: .Fill, justify: .Center, align: .Center, gap: 16.0 }) { mut v =>
         label(mut v, "title", "スキャン中", 16.0, MINT, true)
         label(mut v, "bytes", size_text(s.work.result.total), 42.0, INK, true)
+        let phase = s.ticks % 100
+        let x = if phase < 50 { phase } else { 100 - phase }
+        let track = fill(mut v, LINE, 3.0)
+        v.row("track", ui.Box { w: .Fixed(260.0), h: .Fixed(5.0), style: track }) { mut v =>
+            v.spacer("offset", .Fixed(x.to_f32() * 4.0), .Fixed(1.0))
+            v.rect("pulse", ui.Box { w: .Fixed(60.0), h: .Fill, style: fill(mut v, MINT, 3.0) })
+        }
         label(mut v, "count", "${n} ファイル", 16.0, INK, false)
         label(mut v, "path", short_text(s.target, width - 64.0, 14.0), 14.0, DIM, false)
     }

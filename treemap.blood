@@ -13,6 +13,10 @@ struct Tile {
 priv const MAX_TILES: u64 = 32
 
 fn treemap(sizes: Vec<u64>, width: f64, height: f64) -> Vec<Tile> {
+    layout_tiles(sizes, width, height, true)
+}
+
+fn layout_tiles(sizes: Vec<u64>, width: f64, height: f64, merge_small: bool) -> Vec<Tile> {
     if width <= 0.0 || height <= 0.0 { return [] }
     let count = 0u64
     let total: f64 = 0.0
@@ -28,7 +32,7 @@ fn treemap(sizes: Vec<u64>, width: f64, height: f64) -> Vec<Tile> {
     for i in 0..count {
         let weight = sizes[i].to_f64()
         let share = weight / total
-        if i == MAX_TILES - 1 || (i > 0 && share < 0.005 && share * width * height < 2400.0) {
+        if i == MAX_TILES - 1 || (merge_small && i > 0 && share < 0.005 && share * width * height < 2400.0) {
             let tail: f64 = 0.0
             for j in i..count { tail += sizes[j].to_f64() }
             weights.push(tail)
