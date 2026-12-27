@@ -1,7 +1,46 @@
 namespace orbit
 
+priv fn scan_folder(path: str) -> Scan needs { std.sys.Fs, std.tasks.Tasks } {
+    let work = start_scan(path)
+    while !scan_step(mut work, 1024) {}
+    work.result
+}
+
+test "parallel metadata batches agree with single-entry steps" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("dir/内")?
+        for i in 0..72u64 {
+            std.sys.write_text("dir/file${i}.bin", "abc")?
+            std.sys.write_text("dir/内/file${i}.${i % 7}", "あ")?
+        }
+        std.sys.Fs.symlink("file1.bin", "dir/alias")?
+        let serial = start_scan("dir")
+        let parallel = start_scan("dir")
+        while !scan_step(mut serial, 1) {}
+        while !scan_step(mut parallel, 64) {}
+        let a = serial.result
+        let b = parallel.result
+        assert a.ok && b.ok
+        assert a.files == 144 && b.files == a.files
+        assert a.total == 432 && b.total == a.total
+        assert a.skipped == 1 && b.skipped == a.skipped
+        assert a.entries.len() == b.entries.len()
+        for i in 0..a.entries.len() {
+            assert a.entries[i].bytes == b.entries[i].bytes
+            assert a.entries[i].folder == b.entries[i].folder
+            assert a.entries[i].name == b.entries[i].name
+        }
+        assert a.exts.len() == b.exts.len()
+        for i in 0..a.exts.len() {
+            assert a.exts[i].bytes == b.exts[i].bytes
+            assert a.exts[i].files == b.exts[i].files
+            assert a.exts[i].name == b.exts[i].name
+        }
+    }
+}
+
 test "counts logical bytes only at the top level, including Unicode and empty folders" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all("base/資料/原稿")?
         std.sys.Fs.make_dir_all("base/empty")?
         std.sys.write_text("base/資料/原稿/一.txt", "あ")?
@@ -27,7 +66,7 @@ test "counts logical bytes only at the top level, including Unicode and empty fo
 }
 
 test "distinguishes an empty directory from a missing path or a file" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all("empty")?
         std.sys.write_text("file", "1")?
         let empty = scan_folder("empty")
@@ -38,7 +77,7 @@ test "distinguishes an empty directory from a missing path or a file" {
 }
 
 test "skips file links and directory loops, even as the selected root" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all("top/nested")?
         std.sys.write_text("top/data", "1234")?
         std.sys.Fs.symlink("../data", "top/nested/linked")?
@@ -52,7 +91,7 @@ test "skips file links and directory loops, even as the selected root" {
 }
 
 test "a vanished child does not discard other results between steps" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all("top/sub")?
         std.sys.write_text("top/readme", "abc")?
         let w = start_scan("top")
@@ -75,7 +114,7 @@ priv layer RestrictedFs: std.sys.Fs needs { std.sys.Fs } {
 }
 
 test "permission denied on a child yields a partial scan, on the root an error" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all("top/locked")?
         std.sys.write_text("top/locked/hidden", "123")?
         std.sys.write_text("top/readme", "a")?
@@ -89,7 +128,7 @@ test "permission denied on a child yields a partial scan, on the root an error" 
 }
 
 test "collects all remaining extension groups in Other" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all("root")?
         for i in 0..7u64 { std.sys.write_text("root/file.${i}", "xy")? }
         let s = scan_folder("root")

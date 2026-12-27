@@ -31,7 +31,7 @@ fn begin(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) {
     cmds.after(std.time.millis(1), .Step(s.generation))
 }
 
-fn advance(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs } {
+fn advance(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.tasks.Tasks, std.sys.Fs } {
     let start = std.perf.now_ns()
     while !scan_step(mut s.work, 64) {
         if std.perf.now_ns() - start >= 12000000 {
@@ -72,7 +72,7 @@ fn visit(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
-fn update(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, OrbitShell } {
+fn update(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.tasks.Tasks, std.sys.Fs, OrbitShell } {
     if msg is .Step(id) {
         if id == s.generation && s.target.len > 0 { advance(mut s, mut cmds) }
         return
@@ -116,7 +116,7 @@ fn update(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Or
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.sys.SystemEnv, std.sys.FsSys, std.sys.SystemFs, OrbitShell } {
+    provide { std.tasks.PoolTasks, ui.WindowHost, std.sys.SystemEnv, std.sys.FsSys, std.sys.SystemFs, OrbitShell } {
         let win = ui.Window.open(1080.0, 720.0, "Orbit", .Dark, .Standard {})
         if !win.is_open() { return 2 }
         defer win.close()

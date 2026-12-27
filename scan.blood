@@ -76,16 +76,20 @@ priv fn open_next_dir(mut work: ScanWork) needs { std.sys.Fs } {
     work.result.skipped += 1
 }
 
-priv fn read_child(mut work: ScanWork) needs { std.sys.Fs } {
+priv fn file_size(parent: str, item: std.sys.DirEntry) -> Option<u64> needs { std.sys.Fs } {
+    if item.kind is .File {
+        let path = std.path.join_in(std.path.host_flavor(), parent, item.name)
+        if (try std.sys.Fs.stat(path)) is .Ok(info) && info.kind is .File { return .Some(info.len) }
+    }
+    .None
+}
+
+priv fn record_child(mut work: ScanWork, size: Option<u64>) {
     let i = work.index
     work.index += 1
     let item: view std.sys.DirEntry = work.children[i]
-    if item.kind is .Symlink || item.kind is .Other {
-        work.result.skipped += 1
-        return
-    }
-    let path = std.path.join_in(std.path.host_flavor(), work.current.path, item.name)
     if item.kind is .Dir {
+        let path = std.path.join_in(std.path.host_flavor(), work.current.path, item.name)
         let owner = match work.current.owner {
             .Some(row) => row,
             .None => {
@@ -98,8 +102,7 @@ priv fn read_child(mut work: ScanWork) needs { std.sys.Fs } {
         return
     }
 
-    if (try std.sys.Fs.stat(path)) is .Ok(info) && info.kind is .File {
-        let bytes = info.len
+    if size is .Some(bytes) {
         match work.current.owner {
             .Some(row) => {
                 work.result.entries[row].bytes = work.result.entries[row].bytes.saturating_add(bytes)
@@ -133,13 +136,30 @@ priv fn finish_scan(mut result: Scan) {
 }
 
 // One unit checks a child or lists a directory. Drop the work to cancel.
-pub fn scan_step(mut work: ScanWork, budget: u64) -> bool needs { std.sys.Fs } {
+pub fn scan_step(mut work: ScanWork, budget: u64) -> bool needs { std.sys.Fs, std.tasks.Tasks } {
     if work.finished { return true }
-    for _ in 0..budget {
+    let remaining = budget
+    while remaining > 0 {
         if work.index < work.children.len() {
-            read_child(mut work)
+            let available = work.children.len() - work.index
+            let count = if available < remaining { available } else { remaining }
+            if count >= 12 {
+                let batch = work.children.view_of()[work.index..work.index + count]
+                let parent: view str = work.current.path
+                let sizes = std.tasks.par_map(batch, |item: std.sys.DirEntry| -> Option<u64> {
+                    file_size(parent, item)
+                })
+                for size in sizes { record_child(mut work, size) }
+            } else {
+                for _ in 0..count {
+                    let size = file_size(work.current.path, work.children[work.index])
+                    record_child(mut work, size)
+                }
+            }
+            remaining -= count
         } else if work.pending.len() > 0 {
             open_next_dir(mut work)
+            remaining -= 1
         } else {
             break
         }
@@ -150,10 +170,4 @@ pub fn scan_step(mut work: ScanWork, budget: u64) -> bool needs { std.sys.Fs } {
     work.ext_index = Map.new<str, u64>()
     work.finished = true
     true
-}
-
-pub fn scan_folder(path: str) -> Scan needs { std.sys.Fs } {
-    let work = start_scan(path)
-    while !scan_step(mut work, 1024) {}
-    work.result
 }
