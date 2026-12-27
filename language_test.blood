@@ -2,7 +2,7 @@ namespace orbit
 
 test "switching languages keeps an active scan and translates its status" {
     provide { std.sys.MemFs, std.tasks.PoolTasks, OrbitShell } {
-        let s = State { path: "資料", selected: .Some(0), page: 2 }
+        let s = State { path: "docs" }
         let cmds = ui.Cmds.new<Msg>()
         begin(mut s, "資料", mut cmds)
         let id = s.generation
@@ -10,12 +10,30 @@ test "switching languages keeps an active scan and translates its status" {
         update(mut s, .Language(true), mut cmds)
         assert s.tr(.Scanning) == "Scanning…"
         assert s.target == "資料" && s.generation == id
-        assert s.page == 2 && s.selected == Option.Some(0u64)
+        assert s.path == "docs"
         update(mut s, .Step(id), mut cmds)
         assert s.notice_text().contains("Could not read folder")
         update(mut s, .Language(false), mut cmds)
         assert s.notice_text().contains("読み取れませんでした")
         assert s.notice_text().contains("資料")
+    }
+}
+
+test "language changes preserve navigation and file selection" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OrbitShell } {
+        let s = State { path: "root" }
+        let cmds = ui.Cmds.new<Msg>()
+        std.sys.Fs.make_dir_all("root")?
+        for i in 0..(PAGE_SIZE + 1) { std.sys.write_text("root/item${i}", "abc")? }
+        update(mut s, .Refresh, mut cmds)
+        update(mut s, .Step(s.generation), mut cmds)
+        update(mut s, .Visit(PAGE_SIZE), mut cmds)
+        update(mut s, .Language(true), mut cmds)
+        assert s.page == 1 && s.selected == Option.Some(PAGE_SIZE)
+        assert s.scan.total == (PAGE_SIZE + 1) * 3 && s.target.len == 0
+        update(mut s, .Types, mut cmds)
+        update(mut s, .Language(false), mut cmds)
+        assert s.types && s.page == 1 && s.tr(.Types) == "拡張子別"
     }
 }
 

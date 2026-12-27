@@ -11,6 +11,33 @@ test "formatting uses binary units and preserves Unicode boundaries" {
     assert share_text(1, 5000) == "<0.1%"
     assert short_text("写真📷作業", 30.0, 10.0) == "写真…"
     assert short_text("写真📷作業", 40.0, 10.0) == "写真📷…"
+    assert path_text("C:\\docs", 300.0) == "C:\\docs"
+    assert path_text("C:\\very-long-folder-name\\資料", 100.0) == "…\\資料"
+}
+
+test "the language control stays accessible in both themes and compact windows" {
+    for dark in [true, false] {
+        for english in [false, true] {
+            let s = State { dark, english }
+            let shell = ui.FakeShell {}
+            let scene = ui.Scene.open<Msg>(128, 420.0, 520.0)
+            let root = ui.key("root")
+            let language = root.child("toolbar").child("language")
+            let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw_window)
+            assert scene.rect_of(language) is .Some(_)
+            s.target = "root"
+            scene.invalidate()
+            let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw_window)
+            assert scene.rect_of(language) is .Some(_)
+            assert scene.rect_of(root.child("progress")) is .Some(_)
+            s.target = ""
+            s.scan.ok = true
+            scene.invalidate()
+            let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw_window)
+            assert scene.rect_of(language) is .Some(_)
+            assert scene.rect_of(root.child("panels").child("details")) is .Some(_)
+        }
+    }
 }
 
 test "navigation replaces results only after a successful scan" {
