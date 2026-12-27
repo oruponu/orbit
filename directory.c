@@ -6,23 +6,19 @@
 #include <stdlib.h>
 #include <string.h>
 
+enum { DIRECTORY_PAGE_BYTES = 8192 };
+
 typedef struct {
     HANDLE handle;
     FILE_FULL_DIR_INFO *next;
-    _Alignas(8) uint8_t page[16384];
+    _Alignas(8) WCHAR page[];
 } Directory;
 
-static HANDLE open_directory(const uint8_t *path, size_t len) {
-    if (!path || !len || len > 98304 || memchr(path, 0, len)) return INVALID_HANDLE_VALUE;
-    WCHAR *buffer = malloc((len + 9) * sizeof(WCHAR));
-    if (!buffer) return INVALID_HANDLE_VALUE;
+static HANDLE open_directory(const uint8_t *path, size_t len, WCHAR *buffer) {
     WCHAR *name = buffer + 8;
     int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)path,
                                 (int)len, name, (int)len);
-    if (!n || n >= 32768) {
-        free(buffer);
-        return INVALID_HANDLE_VALUE;
-    }
+    if (!n || n >= 32768) return INVALID_HANDLE_VALUE;
     for (int i = 0; i < n; ++i) {
         if (name[i] == L'/') name[i] = L'\\';
     }
@@ -38,27 +34,30 @@ static HANDLE open_directory(const uint8_t *path, size_t len) {
         name -= 6;
         memcpy(name, L"\\\\?\\UNC\\", 8 * sizeof(WCHAR));
     }
-    HANDLE handle = CreateFileW(name, FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES,
-                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                NULL, OPEN_EXISTING,
-                                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
-    free(buffer);
-    return handle;
+    return CreateFileW(name, FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES,
+                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                       NULL, OPEN_EXISTING,
+                       FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
 }
 
 uint64_t orbit_directory_open(const uint8_t *path, size_t len) {
-    HANDLE handle = open_directory(path, len);
-    if (handle == INVALID_HANDLE_VALUE) return 0;
+    if (!path || !len || len > 98304 || memchr(path, 0, len)) return 0;
+    // The path is needed only until CreateFileW returns, so its storage can hold the first page.
+    size_t bytes = (len + 9) * sizeof(WCHAR);
+    if (bytes < DIRECTORY_PAGE_BYTES) bytes = DIRECTORY_PAGE_BYTES;
+    Directory *dir = malloc(sizeof(*dir) + bytes);
+    if (!dir) return 0;
+    HANDLE handle = open_directory(path, len, dir->page);
+    if (handle == INVALID_HANDLE_VALUE) {
+        free(dir);
+        return 0;
+    }
     FILE_ATTRIBUTE_TAG_INFO info;
     if (!GetFileInformationByHandleEx(handle, FileAttributeTagInfo, &info, sizeof(info)) ||
         !(info.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
         (info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
         CloseHandle(handle);
-        return 0;
-    }
-    Directory *dir = malloc(sizeof(*dir));
-    if (!dir) {
-        CloseHandle(handle);
+        free(dir);
         return 0;
     }
     dir->handle = handle;
@@ -73,7 +72,7 @@ int32_t orbit_directory_next(uint64_t cursor, uint8_t *dest, size_t cap, uint64_
     for (;;) {
         if (!dir->next) {
             if (!GetFileInformationByHandleEx(dir->handle, FileFullDirectoryInfo,
-                                              dir->page, sizeof(dir->page))) {
+                                              dir->page, DIRECTORY_PAGE_BYTES)) {
                 return GetLastError() == ERROR_NO_MORE_FILES ? 0 : -2;
             }
             dir->next = (FILE_FULL_DIR_INFO *)dir->page;
@@ -85,9 +84,17 @@ int32_t orbit_directory_next(uint64_t cursor, uint8_t *dest, size_t cap, uint64_
         int n = (int)(item->FileNameLength / sizeof(WCHAR));
         if ((n == 1 || n == 2) && item->FileName[0] == L'.' &&
             (n == 1 || item->FileName[1] == L'.')) continue;
-        int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, item->FileName, n,
-                                        (char *)dest, (int)cap, NULL, NULL);
-        if (!bytes) return -1;
+        if (n <= 0 || (size_t)n > cap) return -1;
+        int bytes = n;
+        for (int i = 0; i < n; ++i) {
+            if (item->FileName[i] > 127) {
+                bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, item->FileName, n,
+                                            (char *)dest, (int)cap, NULL, NULL);
+                if (!bytes) return -1;
+                break;
+            }
+            dest[i] = (uint8_t)item->FileName[i];
+        }
         *size = item->FileAttributes & FILE_ATTRIBUTE_DIRECTORY
             ? UINT64_MAX : (uint64_t)item->EndOfFile.QuadPart;
         return bytes;
