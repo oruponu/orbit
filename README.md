@@ -21,7 +21,9 @@ blood build orbit.main --release --frozen -o build/Orbit.exe
 .\build\Orbit.exe
 ```
 
-Click **Select folder** or **フォルダーを選択**. You can also pass a path directly, for example `.\build\Orbit.exe .` to scan the current directory.
+Click **Select folder** or **フォルダーを選択** and choose a folder or a drive. You can also pass a path on the command line. Use `.\build\Orbit.exe .` for the current directory or `.\build\Orbit.exe C:\` for a whole drive.
+
+Orbit shows the file count and total size as the scan runs. Press **Esc** to cancel and return to the previous results. You can scan a drive without administrator privileges. Orbit reports any directories it cannot read in the skipped count.
 
 ## Language and appearance
 
@@ -43,7 +45,7 @@ Orbit uses the Windows app color mode at launch. The folder picker's title and c
 
 The map groups small items to keep the display readable. The paged list includes zero-byte entries and individual items from grouped tiles. The extension view shows the five largest groups and combines the rest under **Other**.
 
-Orbit reads directory entries and file metadata. It sums logical file sizes in binary units, counts hard links once per path, and skips symbolic links, junctions and inaccessible entries. The skipped count appears beside the total. Physical disk allocation can differ, especially for sparse or compressed files.
+Orbit reads directory metadata without opening each file. It sums logical file sizes in binary units and counts hard links once per path. It skips reparse points, including symbolic links and junctions. Physical disk allocation can differ, especially for sparse or compressed files.
 
 ## Development
 
@@ -53,4 +55,6 @@ blood lint --frozen
 blood test --frozen --engine native
 ```
 
-The scanner processes bounded batches of file metadata in parallel and yields between batches to keep the UI responsive. A slow filesystem call can delay cancellation. The scanner, treemap layout and interface are written in Blood. A small [Windows bridge](windows.c) handles the system folder picker, Explorer integration, language preferences and color mode detection.
+The [scanner](scan.blood) reads directory entries in parallel through a [Windows directory reader](directory.c) that returns names and sizes together. A [background worker](worker.blood) sends progress and completed results to the UI. With a single execution thread, Orbit processes short batches between UI events. In-flight reads finish before the worker stops.
+
+The scanner, treemap layout and interface are written in Blood. The [Windows shell bridge](windows.c) handles the folder picker, Explorer integration, language preferences and color mode detection.
