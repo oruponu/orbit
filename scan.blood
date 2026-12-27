@@ -40,20 +40,23 @@ pub fn start_scan(path: str) -> ScanWork {
     ScanWork { pending: [PendingDir { path: path.clone() }] }
 }
 
+priv fn extension_row(mut groups: Vec<Ext>, mut index: Map<str, u64>, name: str) -> u64 {
+    let suffix: view str = match std.path.extension_view_in(std.path.host_flavor(), name) {
+        .Some(ext) => ext,
+        .None => "",
+    }
+    if index.get_cloned_str(suffix) is .Some(i) { return i }
+    let key = std.text.lower(suffix)
+    if index.get_cloned_str(key) is .Some(i) { return i }
+    let row = groups.len()
+    let label = if key.len == 0 { "No extension" } else { ".${key}" }
+    groups.push(Ext { name: label })
+    index.insert(key, row)
+    row
+}
+
 priv fn record_extension(mut groups: Vec<Ext>, mut index: Map<str, u64>, name: str, bytes: u64) {
-    let label = match std.path.extension_view_in(std.path.host_flavor(), name) {
-        .Some(suffix) => if suffix.len == 0 { "No extension" } else { ".${std.text.lower(suffix)}" },
-        .None => "No extension",
-    }
-    let row = match index.get_cloned_str(label) {
-        .Some(i) => i,
-        .None => {
-            let i = groups.len()
-            index.insert(label.clone(), i)
-            groups.push(Ext { name: label })
-            i
-        }
-    }
+    let row = extension_row(mut groups, mut index, name)
     groups[row].files += 1
     groups[row].bytes = groups[row].bytes.saturating_add(bytes)
 }
