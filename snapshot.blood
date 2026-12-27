@@ -1,0 +1,87 @@
+namespace orbit
+
+struct Folder {
+    name: str = "",
+    children: Vec<Folder> = [],
+    contents: std.bytes.Bytes = std.bytes.Bytes.new(),
+    total: u64 = 0,
+    files: u64 = 0,
+    skipped: u64 = 0,
+    local_skips: u64 = 0,
+    ok: bool = false,
+}
+
+fn reserve_entries(mut folder: Folder, entries: [Entry]) {
+    let children = 0u64
+    let bytes = 0u64
+    for entry in entries {
+        if entry.folder { children += 1 }
+        else { bytes += 10 + entry.name.len }
+    }
+    folder.children = Vec.with_capacity<Folder>(children)
+    folder.contents = std.bytes.Bytes.with_capacity(bytes)
+}
+
+fn add_child(mut parent: Folder, move child: Folder) {
+    parent.total = parent.total.saturating_add(child.total)
+    parent.files += child.files
+    parent.skipped += child.skipped
+    parent.children.push(child)
+}
+
+// Store each file as size, UTF-8 byte count, and name in a single buffer per folder.
+fn add_file(mut folder: Folder, name: str, bytes: u64) {
+    folder.contents.push_u64_le(bytes)
+    folder.contents.push_u16_le(name.len.to_u16())
+    folder.contents.push_str(name)
+    folder.total = folder.total.saturating_add(bytes)
+    folder.files += 1
+}
+
+priv fn next_file(mut input: std.bytes.Reader) -> Option<Entry> {
+    let .Some(bytes) = input.u64_le() else { return .None }
+    let .Some(len) = input.u16_le() else { return .None }
+    let .Some(raw) = input.take(len.to_u64()) else { return .None }
+    let name = std.text.from_utf8_slice(raw) ?? ""
+    .Some(Entry { name, bytes, folder: false })
+}
+
+fn folder_view(move folder: Folder) -> Scan {
+    let result = Scan { ok: folder.ok, skipped: folder.local_skips }
+    let input = std.bytes.Reader.new(folder.contents.view_of())
+    while next_file(mut input) is .Some(file) {
+        result.files += 1
+        result.total = result.total.saturating_add(file.bytes)
+        result.entries.push(file)
+    }
+    for i in 0..folder.children.len() {
+        let child: view Folder = folder.children[i]
+        result.entries.push(Entry { name: child.name.clone(), bytes: child.total, folder: true, child: i })
+        result.files += child.files
+        result.total = result.total.saturating_add(child.total)
+        result.skipped += child.skipped
+    }
+    result.entries.sort_by(|a: Entry, b: Entry| -> std.Ordering {
+        b.bytes.cmp(a.bytes).then(a.name.cmp(b.name))
+    })
+    folder.total = result.total
+    folder.files = result.files
+    folder.skipped = result.skipped
+    result.tree = folder
+    result
+}
+
+priv fn collect_extensions(folder: Folder, mut groups: Vec<Ext>, mut index: Map<str, u64>) {
+    let input = std.bytes.Reader.new(folder.contents.view_of())
+    while next_file(mut input) is .Some(file) {
+        record_extension(mut groups, mut index, file.name, file.bytes)
+    }
+    for child in folder.children { collect_extensions(child, mut groups, mut index) }
+}
+
+fn load_extensions(mut scan: Scan) {
+    if scan.exts.len() > 0 || scan.files == 0 { return }
+    let index = Map.new<str, u64>()
+    collect_extensions(scan.tree, mut scan.exts, mut index)
+    finish_extensions(mut scan.exts)
+}

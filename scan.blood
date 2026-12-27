@@ -4,6 +4,7 @@ pub struct Entry {
     name: str,
     bytes: u64,
     folder: bool,
+    child: u64 = 0,
 }
 
 pub struct Ext {
@@ -19,17 +20,23 @@ pub struct Scan {
     files: u64 = 0,
     ok: bool = false,
     exts: Vec<Ext> = [],
+    tree: Folder = Folder {},
 }
 
-// All descendants of a top-level directory charge their bytes to one row.
+priv struct Branch {
+    parent: u64 = 0,
+    folder: Folder = Folder {},
+}
+
 struct PendingDir {
     path: str = "",
-    owner: Option<u64> = .None,
+    owner: u64 = 0,
     cursor: u64 = 0,
 }
 
 pub struct ScanWork {
     result: Scan = Scan {},
+    priv branches: Vec<Branch> = [],
     priv pending: Vec<PendingDir> = [],
     priv active: Vec<PendingDir> = [],
     priv ext_index: Map<str, u64> = Map.new<str, u64>(),
@@ -37,7 +44,7 @@ pub struct ScanWork {
 }
 
 pub fn start_scan(path: str) -> ScanWork {
-    ScanWork { pending: [PendingDir { path: path.clone() }] }
+    ScanWork { branches: [Branch {}], pending: [PendingDir { path: path.clone() }] }
 }
 
 priv fn extension_row(mut groups: Vec<Ext>, mut index: Map<str, u64>, name: str) -> u64 {
@@ -55,38 +62,29 @@ priv fn extension_row(mut groups: Vec<Ext>, mut index: Map<str, u64>, name: str)
     row
 }
 
-priv fn record_extension(mut groups: Vec<Ext>, mut index: Map<str, u64>, name: str, bytes: u64) {
+fn record_extension(mut groups: Vec<Ext>, mut index: Map<str, u64>, name: str, bytes: u64) {
     let row = extension_row(mut groups, mut index, name)
     groups[row].files += 1
     groups[row].bytes = groups[row].bytes.saturating_add(bytes)
 }
 
 fn record_page(mut work: ScanWork, move dir: PendingDir, move page: DirectoryPage) {
-    work.result.skipped += page.skipped
-    if page.ok { work.result.ok = true }
+    let owner = dir.owner
+    if dir.cursor == 0 { reserve_entries(mut work.branches[owner].folder, page.entries) }
+    if page.ok { work.branches[owner].folder.ok = true }
+    work.branches[owner].folder.local_skips += page.skipped
+    work.branches[owner].folder.skipped += page.skipped
     for item in move page.entries {
         if item.folder {
             let path = std.path.join_in(std.path.host_flavor(), dir.path, item.name)
-            let owner = match dir.owner {
-                .Some(row) => row,
-                .None => {
-                    let row = work.result.entries.len()
-                    work.result.entries.push(item)
-                    row
-                }
-            }
-            work.pending.push(PendingDir { path, owner: .Some(owner) })
+            let child = work.branches.len()
+            work.branches.push(Branch { parent: owner, folder: Folder { name: item.name } })
+            work.pending.push(PendingDir { path, owner: child })
         } else {
-            let bytes = item.bytes
-            work.result.total = work.result.total.saturating_add(bytes)
+            add_file(mut work.branches[owner].folder, item.name, item.bytes)
+            work.result.total = work.result.total.saturating_add(item.bytes)
             work.result.files += 1
-            record_extension(mut work.result.exts, mut work.ext_index, item.name, bytes)
-            match dir.owner {
-                .Some(row) => {
-                    work.result.entries[row].bytes = work.result.entries[row].bytes.saturating_add(bytes)
-                }
-                .None => work.result.entries.push(item)
-            }
+            record_extension(mut work.result.exts, mut work.ext_index, item.name, item.bytes)
         }
     }
     if page.cursor != 0 {
@@ -95,22 +93,35 @@ fn record_page(mut work: ScanWork, move dir: PendingDir, move page: DirectoryPag
     }
 }
 
-fn finish_scan(mut result: Scan) {
-    result.entries.sort_by(|a: Entry, b: Entry| -> std.Ordering {
+fn finish_extensions(mut groups: Vec<Ext>) {
+    groups.sort_by(|a: Ext, b: Ext| -> std.Ordering {
         b.bytes.cmp(a.bytes).then(a.name.cmp(b.name))
     })
-    result.exts.sort_by(|a: Ext, b: Ext| -> std.Ordering {
-        b.bytes.cmp(a.bytes).then(a.name.cmp(b.name))
-    })
-    if result.exts.len() > 5 {
+    if groups.len() > 5 {
         let other = Ext { name: "Other" }
-        for i in 5u64..result.exts.len() {
-            other.bytes = other.bytes.saturating_add(result.exts[i].bytes)
-            other.files += result.exts[i].files
+        for i in 5u64..groups.len() {
+            other.bytes = other.bytes.saturating_add(groups[i].bytes)
+            other.files += groups[i].files
         }
-        result.exts.truncate(5)
-        result.exts.push(other)
+        groups.truncate(5)
+        groups.push(other)
     }
+}
+
+fn finish_scan(mut work: ScanWork) {
+    // Children always have a higher index than their parent, even when reads finish out of order.
+    while work.branches.len() > 1 {
+        let child = work.branches.pop() ?? Branch {}
+        add_child(mut work.branches[child.parent].folder, move child.folder)
+    }
+    let root = work.branches.pop() ?? Branch {}
+    let result = folder_view(move root.folder)
+    finish_extensions(mut work.result.exts)
+    result.exts = work.result.exts
+    work.result = result
+    work.branches = []
+    work.ext_index = Map.new<str, u64>()
+    work.finished = true
 }
 
 pub fn cancel_scan(mut work: ScanWork) needs { Directories } {
@@ -132,8 +143,6 @@ pub fn scan_step(mut work: ScanWork) -> bool needs { Directories } {
         record_page(mut work, move dir, move page)
     }
     if work.pending.len() > 0 || work.active.len() > 0 { return false }
-    finish_scan(mut work.result)
-    work.ext_index = Map.new<str, u64>()
-    work.finished = true
+    finish_scan(mut work)
     true
 }

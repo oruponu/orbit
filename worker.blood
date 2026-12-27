@@ -125,7 +125,7 @@ priv fn run_scan(
     if cancelled {
         cancel_scan(mut work)
     } else {
-        finish_scan(mut work.result)
+        finish_scan(mut work)
         let _ = updates.try_send(ScanUpdate { id: job.id, result: work.result, done: true })
     }
 }
