@@ -27,7 +27,7 @@ Orbit shows the file count and total size as the scan runs. Press **Esc** to can
 
 ## Language and appearance
 
-Use the globe in the upper-right corner or press **Ctrl+Shift+L** to switch between Japanese and English without restarting a scan. Orbit starts in Japanese on Japanese-language Windows installations and English otherwise. It remembers the selection for the current user under `HKCU\Software\Orbit\Language`. Orbit does not save folder paths or scan results.
+Use the globe in the upper-right corner or press **Ctrl+Shift+L** to switch between Japanese and English without restarting a scan. Orbit starts in Japanese on Japanese-language Windows installations and English otherwise. It remembers the selection for the current user under `HKCU\Software\Orbit\Language`. Orbit keeps the current scan in memory and does not write folder paths or results to disk.
 
 Orbit uses the Windows app color mode at launch. The folder picker's title and confirmation button follow the Orbit language. Windows supplies the remaining system dialog labels.
 
@@ -38,10 +38,14 @@ Orbit uses the Windows app color mode at launch. The folder picker's title and c
 | Choose a folder | Ctrl+O |
 | Enter a subfolder | Click its tile or the row with a folder icon |
 | Go up one level | Backspace |
-| Refresh the scan | F5 |
+| Rescan the current folder and its contents | F5 |
 | Stop scanning or clear a file selection | Esc |
 | Locate an item in Explorer | Select a file and click **Show in Explorer** |
 | Switch between items and extensions | **Items** / **Extensions** |
+
+Opening a subfolder or moving back up within the scanned tree uses the results already in memory. Moving above the original folder starts a scan of its parent. Selecting a folder with **Ctrl+O** starts a new scan.
+
+Changes on disk appear after a rescan. Press **F5** to update the current folder and its descendants. When you move up, the parent totals include those changes. Sibling folders keep their previous results. A failed or cancelled scan leaves the last successful results available.
 
 The map groups small items to keep the display readable. The paged list includes zero-byte entries and individual items from grouped tiles. The extension view shows the five largest groups and combines the rest under **Other**.
 
