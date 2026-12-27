@@ -1,0 +1,159 @@
+namespace orbit
+
+pub struct Entry {
+    name: str,
+    bytes: u64,
+    folder: bool,
+}
+
+pub struct Ext {
+    name: str,
+    bytes: u64 = 0,
+    files: u64 = 0,
+}
+
+pub struct Scan {
+    entries: Vec<Entry> = [],
+    total: u64 = 0,
+    skipped: u64 = 0,
+    files: u64 = 0,
+    ok: bool = false,
+    exts: Vec<Ext> = [],
+}
+
+// All descendants of a top-level directory charge their bytes to one row.
+priv struct PendingDir {
+    path: str = "",
+    owner: Option<u64> = .None,
+}
+
+pub struct ScanWork {
+    result: Scan = Scan {},
+    priv pending: Vec<PendingDir> = [],
+    priv current: PendingDir = PendingDir {},
+    priv children: Vec<std.sys.DirEntry> = [],
+    priv index: u64 = 0,
+    priv ext_index: Map<str, u64> = Map.new<str, u64>(),
+    priv finished: bool = false,
+}
+
+pub fn start_scan(path: str) -> ScanWork {
+    ScanWork { pending: [PendingDir { path: path.clone() }] }
+}
+
+priv fn record_extension(mut groups: Vec<Ext>, mut index: Map<str, u64>, name: str, bytes: u64) {
+    let label = match std.path.extension_view_in(std.path.host_flavor(), name) {
+        .Some(suffix) => if suffix.len == 0 { "No extension" } else { ".${std.text.lower(suffix)}" },
+        .None => "No extension",
+    }
+    let row = match index.get_cloned_str(label) {
+        .Some(i) => i,
+        .None => {
+            let i = groups.len()
+            index.insert(label.clone(), i)
+            groups.push(Ext { name: label })
+            i
+        }
+    }
+    groups[row].files += 1
+    groups[row].bytes = groups[row].bytes.saturating_add(bytes)
+}
+
+priv fn open_next_dir(mut work: ScanWork) needs { std.sys.Fs } {
+    work.current = work.pending.pop() ?? PendingDir {}
+    work.index = 0
+    work.children = []
+    let path = work.current.path
+    // stat is non-following. Recheck directories when dequeued, including the root.
+    if (try std.sys.Fs.stat(path)) is .Ok(info) && info.kind is .Dir {
+        if (try std.sys.Fs.list_lossless(path)) is .Ok(listing) {
+            work.result.ok = true
+            work.result.skipped += listing.invalid.len()
+            work.children = listing.entries
+            return
+        }
+    }
+    work.result.skipped += 1
+}
+
+priv fn read_child(mut work: ScanWork) needs { std.sys.Fs } {
+    let i = work.index
+    work.index += 1
+    let item: view std.sys.DirEntry = work.children[i]
+    if item.kind is .Symlink || item.kind is .Other {
+        work.result.skipped += 1
+        return
+    }
+    let path = std.path.join_in(std.path.host_flavor(), work.current.path, item.name)
+    if item.kind is .Dir {
+        let owner = match work.current.owner {
+            .Some(row) => row,
+            .None => {
+                let row = work.result.entries.len()
+                work.result.entries.push(Entry { name: item.name.clone(), bytes: 0, folder: true })
+                row
+            }
+        }
+        work.pending.push(PendingDir { path, owner: .Some(owner) })
+        return
+    }
+
+    if (try std.sys.Fs.stat(path)) is .Ok(info) && info.kind is .File {
+        let bytes = info.len
+        match work.current.owner {
+            .Some(row) => {
+                work.result.entries[row].bytes = work.result.entries[row].bytes.saturating_add(bytes)
+            }
+            .None => work.result.entries.push(Entry { name: item.name.clone(), bytes, folder: false })
+        }
+        work.result.total = work.result.total.saturating_add(bytes)
+        work.result.files += 1
+        record_extension(mut work.result.exts, mut work.ext_index, item.name, bytes)
+    } else {
+        work.result.skipped += 1
+    }
+}
+
+priv fn finish_scan(mut result: Scan) {
+    result.entries.sort_by(|a: Entry, b: Entry| -> std.Ordering {
+        b.bytes.cmp(a.bytes).then(a.name.cmp(b.name))
+    })
+    result.exts.sort_by(|a: Ext, b: Ext| -> std.Ordering {
+        b.bytes.cmp(a.bytes).then(a.name.cmp(b.name))
+    })
+    if result.exts.len() > 5 {
+        let other = Ext { name: "Other" }
+        for i in 5u64..result.exts.len() {
+            other.bytes = other.bytes.saturating_add(result.exts[i].bytes)
+            other.files += result.exts[i].files
+        }
+        result.exts.truncate(5)
+        result.exts.push(other)
+    }
+}
+
+// One unit checks a child or lists a directory. Drop the work to cancel.
+pub fn scan_step(mut work: ScanWork, budget: u64) -> bool needs { std.sys.Fs } {
+    if work.finished { return true }
+    for _ in 0..budget {
+        if work.index < work.children.len() {
+            read_child(mut work)
+        } else if work.pending.len() > 0 {
+            open_next_dir(mut work)
+        } else {
+            break
+        }
+    }
+    if work.index < work.children.len() || work.pending.len() > 0 { return false }
+    finish_scan(mut work.result)
+    work.children = []
+    work.ext_index = Map.new<str, u64>()
+    work.finished = true
+    true
+}
+
+pub fn scan_folder(path: str) -> Scan needs { std.sys.Fs } {
+    let work = start_scan(path)
+    while !scan_step(mut work, 1024) {}
+    work.result
+}

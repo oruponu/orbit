@@ -1,0 +1,102 @@
+namespace orbit
+
+test "counts logical bytes only at the top level, including Unicode and empty folders" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("base/資料/原稿")?
+        std.sys.Fs.make_dir_all("base/empty")?
+        std.sys.write_text("base/資料/原稿/一.txt", "あ")?
+        std.sys.write_text("base/資料/二.TXT", "1234")?
+        std.sys.write_text("base/b.bin", "123")?
+        std.sys.write_text("base/a.bin", "456")?
+        std.sys.write_text("base/.hidden", "")?
+
+        let s = scan_folder("base")
+        assert s.ok && s.skipped == 0
+        assert s.total == 13 && s.files == 5
+        assert s.entries.len() == 5
+        assert s.entries[0].name == "資料" && s.entries[0].folder && s.entries[0].bytes == 7
+        assert s.entries[1].name == "a.bin" && !s.entries[1].folder
+        assert s.entries[2].name == "b.bin"
+        assert s.entries[3].name == ".hidden" && s.entries[3].bytes == 0
+        assert s.entries[4].name == "empty" && s.entries[4].folder
+        assert s.exts.len() == 3
+        assert s.exts[0].name == ".txt" && s.exts[0].bytes == 7 && s.exts[0].files == 2
+        assert s.exts[1].name == ".bin" && s.exts[1].bytes == 6
+        assert s.exts[2].name == "No extension"
+    }
+}
+
+test "distinguishes an empty directory from a missing path or a file" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("empty")?
+        std.sys.write_text("file", "1")?
+        let empty = scan_folder("empty")
+        assert empty.ok && empty.files == 0 && empty.entries.len() == 0
+        assert !scan_folder("missing").ok
+        assert !scan_folder("file").ok
+    }
+}
+
+test "skips file links and directory loops, even as the selected root" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("top/nested")?
+        std.sys.write_text("top/data", "1234")?
+        std.sys.Fs.symlink("../data", "top/nested/linked")?
+        std.sys.Fs.symlink("..", "top/nested/loop")?
+        std.sys.Fs.symlink("top", "alias")?
+        let s = scan_folder("top")
+        assert s.ok && s.skipped == 2
+        assert s.files == 1 && s.total == 4
+        assert !scan_folder("alias").ok
+    }
+}
+
+test "a vanished child does not discard other results between steps" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("top/sub")?
+        std.sys.write_text("top/readme", "abc")?
+        let w = start_scan("top")
+        assert !scan_step(mut w, 1)
+        std.sys.Fs.remove_tree("top/sub")?
+        while !scan_step(mut w, 1) {}
+        assert w.result.ok && w.result.skipped == 1
+        assert w.result.total == 3 && w.result.files == 1
+        assert scan_step(mut w, 1)
+        assert w.result.total == 3
+    }
+}
+
+priv layer RestrictedFs: std.sys.Fs needs { std.sys.Fs } {
+    fn list_lossless(dir: str) -> std.os.DirListing fails { std.sys.IoError } {
+        if dir.ends_with("locked") { fail std.sys.io(.Denied, dir) }
+        std.sys.Fs.list_lossless(dir)?
+    }
+    ..
+}
+
+test "permission denied on a child yields a partial scan, on the root an error" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("top/locked")?
+        std.sys.write_text("top/locked/hidden", "123")?
+        std.sys.write_text("top/readme", "a")?
+        provide { RestrictedFs } {
+            let s = scan_folder("top")
+            assert s.ok && s.skipped == 1
+            assert s.total == 1 && s.files == 1
+            assert !scan_folder("top/locked").ok
+        }
+    }
+}
+
+test "collects all remaining extension groups in Other" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("root")?
+        for i in 0..7u64 { std.sys.write_text("root/file.${i}", "xy")? }
+        let s = scan_folder("root")
+        assert s.exts.len() == 6
+        assert s.exts[0].name == ".0"
+        assert s.exts[4].name == ".4"
+        assert s.exts[5].name == "Other"
+        assert s.exts[5].bytes == 4 && s.exts[5].files == 2
+    }
+}
