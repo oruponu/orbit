@@ -1,40 +1,59 @@
 namespace orbit
 
+const SUMMARY_H: f32 = 56.0
+const DETAIL_W: f32 = 373.0
+
 fn results(mut v: ui.View<Msg>, s: State, width: f32, height: f32) {
-    let content_h = height - 253.0
-    let wide = width >= 770.0 && content_h >= 180.0
-    let path = short_text(s.path, width - 60.0, 14.0)
-    v.col("summary", ui.Box { h: .Fixed(64.0), gap: 6.0 }) { mut v =>
-        label(mut v, "path", path, 14.0, DIM, false)
-        v.row("totals", ui.Box { gap: 18.0, align: .Center }) { mut v =>
-            label(mut v, "total", size_text(s.scan.total), 30.0, INK, true)
-            if width >= 510.0 { label(mut v, "files", s.file_count(s.scan.files), 14.0, DIM, false) }
-            if s.scan.skipped > 0 {
-                label(mut v, "skipped", s.skipped_count(s.scan.skipped), 13.0, COLORS[3], true)
-            }
+    let p = s.colors()
+    let content_h = height - SUMMARY_H - 1.0
+    let wide = width >= 750.0 && content_h >= 160.0
+    v.row("summary", ui.Box { h: .Fixed(SUMMARY_H), align: .Center, gap: 14.0, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
+        symbol(mut v, "folder", "folder", 20.0, p.folder)
+        let reserve = if width >= 600.0 { 355.0f32 } else { 212.0f32 }
+        let space = if s.scan.skipped > 0 && width > 620.0 { width - reserve - 130.0 } else { width - reserve }
+        label(mut v, "path", path_text(s.path, space), 15.0, p.text, true)
+        v.space()
+        if s.scan.skipped > 0 && width > 620.0 {
+            label(mut v, "skipped", s.skipped_count(s.scan.skipped), 13.0, p.warning, false)
         }
+        if width >= 600.0 {
+            label(mut v, "files", s.file_count(s.scan.files), 14.0, p.secondary, false)
+        }
+        label(mut v, "total", size_text(s.scan.total), 19.0, p.text, true)
     }
-    v.row("panels", ui.Box { h: .Fill, gap: 18.0 }) { mut v =>
-        if wide { map_panel(mut v, s, width - 398.0, content_h) }
-        breakdown(mut v, s, if wide { 332.0 } else { width - 48.0 })
+    rule(mut v, "summaryLine", p)
+    v.row("panels", ui.Box { h: .Fill }) { mut v =>
+        if wide {
+            map_panel(mut v, s, width - DETAIL_W - 1.0, content_h)
+            v.rect("sep", ui.Box { w: .Fixed(1.0), h: .Fill, style: fill(mut v, p.line, 0.0) })
+        }
+        breakdown(mut v, s, if wide { DETAIL_W } else { width })
     }
 }
 
 fn breakdown(mut v: ui.View<Msg>, s: State, width: f32) {
-    let bg = fill(mut v, PANEL, 12.0)
+    let p = s.colors()
     let count = s.scan.entries.len()
     let start = s.page * PAGE_SIZE
     let end = std.num.min(count, start + PAGE_SIZE)
-    v.col("details", ui.Box { w: .Fixed(width), h: .Fill, pad: ui.Insets.all(14.0), gap: 10.0, style: bg }) { mut v =>
-        v.row("tabs", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            button(mut v, "items", s.tr(.Items), .Items, !s.types)
-            button(mut v, "types", s.tr(.Types), .Types, s.types)
+    let columns = ui.Box { h: .Fixed(32.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(15.0, 0.0) }
+    v.col("details", ui.Box { w: .Fixed(width), h: .Fill }) { mut v =>
+        v.row("tabs", ui.Box { h: .Fixed(46.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            tab(mut v, p, "items", s.tr(.Items), .Items, !s.types)
+            tab(mut v, p, "types", s.tr(.Types), .Types, s.types)
         }
-        v.scroll("list", ui.Box { h: .Fill, gap: 3.0 }) { mut v =>
+        v.row("head", columns) { mut v =>
+            label(mut v, "name", if s.types { s.tr(.Extension) } else { s.tr(.Name) }, 13.0, p.secondary, false)
+            v.space()
+            if width >= 340.0 { right_label(mut v, "share", s.tr(.Share), 54.0, p.secondary) }
+            right_label(mut v, "size", s.tr(.Size), 84.0, p.secondary)
+        }
+        rule(mut v, "headLine", p)
+        v.scroll("list", ui.Box { h: .Fill }) { mut v =>
             if s.types {
                 for i in 0..s.scan.exts.len() {
                     let e: view Ext = s.scan.exts[i]
-                    let title = "${s.ext_label(e.name)}  ·  ${s.file_count(e.files)}"
+                    let title = "${s.ext_label(e.name)} (${e.files})"
                     detail_row(mut v, s, width, i, title, e.bytes, false)
                 }
             } else {
@@ -43,33 +62,44 @@ fn breakdown(mut v: ui.View<Msg>, s: State, width: f32) {
                     detail_row(mut v, s, width, i, e.name, e.bytes, e.folder)
                 }
             }
-            if count == 0 { label(mut v, "none", s.tr(.Empty), 13.0, DIM, false) }
+            if count == 0 {
+                v.row("empty", ui.Box { pad: ui.Insets.all(16.0) }) { mut v =>
+                    label(mut v, "none", s.tr(.Empty), 13.0, p.secondary, false)
+                }
+            }
         }
         if !s.types && count > PAGE_SIZE {
-            v.row("pages", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-                label(mut v, "index", "${start + 1} – ${end} / ${count}", 13.0, DIM, false)
+            rule(mut v, "pageLine", p)
+            v.row("pages", ui.Box { h: .Fixed(42.0), align: .Center, gap: 2.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                label(mut v, "index", "${start + 1}–${end} / ${count}", 13.0, p.secondary, false)
                 v.space()
-                if start > 0 { button(mut v, "prev", s.tr(.Previous), .Page(s.page - 1), false) }
-                if end < count { button(mut v, "next", s.tr(.Next), .Page(s.page + 1), false) }
+                if start > 0 { command(mut v, p, "prev", "chevron.left", if width < 350.0 { "" } else { s.tr(.Previous) }, .Page(s.page - 1)) }
+                if end < count { command(mut v, p, "next", "chevron.right", if width < 350.0 { "" } else { s.tr(.Next) }, .Page(s.page + 1)) }
             }
         }
     }
 }
 
 fn detail_row(mut v: ui.View<Msg>, s: State, width: f32, i: u64, name: str, bytes: u64, folder: bool) {
+    let p = s.colors()
     let selected = !s.types && s.selected == Option.Some(i)
     let st = v.style(ui.Style {
-        bg: .Some(rgb(if selected { LINE } else { PANEL }))
-        hover_bg: .Some(rgb(LINE)), radius: 6.0
+        bg: .Some(rgb(if selected { p.selection } else { p.surface }))
+        hover_bg: if s.types { .None } else { .Some(rgb(p.hover)) }
     })
-    let color = COLORS[i % 10]
-    v.row_ix(i, ui.Box { h: .Fixed(40.0), align: .Center, gap: 9.0, pad: ui.Insets.xy(7.0, 0.0), style: st }) { mut v =>
+    let row = ui.Box { h: .Fixed(36.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(15.0, 0.0), style: st }
+    v.row_ix(i, row) { mut v =>
         if !s.types { v.on_click(.Visit(i)) }
-        v.rect("dot", ui.Box { w: .Fixed(10.0), h: .Fixed(10.0), style: fill(mut v, color, 3.0) })
-        let title = short_text(name, width - 170.0, 13.0)
-        let text = if folder { "${title}  ›" } else { title.clone() }
-        label(mut v, "name", text, 13.0, INK, folder)
+        let color = if selected { p.accent } else { p.tiles[i % 8] }
+        v.rect("swatch", ui.Box { w: .Fixed(5.0), h: .Fixed(18.0), style: fill(mut v, color, 1.0) })
+        if !s.types {
+            symbol(mut v, "kind", if folder { "folder" } else { "doc" }, 15.0, if folder { p.folder } else { p.secondary })
+        }
+        let reserve = if width >= 340.0 { 220.0f32 } else { 160.0f32 }
+        let space = if s.types { width - reserve + 21.0 } else { width - reserve }
+        label(mut v, "name", short_text(name, space, 13.0), 13.0, p.text, false)
         v.space()
-        label(mut v, "size", size_text(bytes), 13.0, DIM, false)
+        if width >= 340.0 { right_label(mut v, "share", share_text(bytes, s.scan.total), 54.0, p.secondary) }
+        right_label(mut v, "size", size_text(bytes), 84.0, p.text)
     }
 }

@@ -1,0 +1,93 @@
+namespace orbit
+
+struct Palette {
+    window: u32 = 0xF3F3F3
+    surface: u32 = 0xFFFFFF
+    line: u32 = 0xE0E0E0
+    text: u32 = 0x1A1A1A
+    secondary: u32 = 0x5D5D5D
+    hover: u32 = 0xEAEAEA
+    selection: u32 = 0xDCEBFA
+    accent: u32 = 0x0067C0
+    on_accent: u32 = 0xFFFFFF
+    accent_hover: u32 = 0x1975C5
+    warning: u32 = 0xA34000
+    folder: u32 = 0xA26100
+    tiles: [u32; 8] = [
+        0x9FC9ED, 0xB5D0E4, 0xABC1D5, 0xC8DFF3,
+        0xBBC9D8, 0xB6D9F3, 0xDAE6F0, 0xCBD5DF
+    ]
+}
+
+fn State.colors(s: State) -> Palette {
+    if !s.dark { return Palette {} }
+    Palette {
+        window: 0x202020, surface: 0x282828, line: 0x404040
+        text: 0xF2F2F2, secondary: 0xC1C1C1, hover: 0x363636
+        selection: 0x30475A, accent: 0x60CDFF, on_accent: 0x101010
+        accent_hover: 0x58BCEB, warning: 0xFFCB76, folder: 0xF9C453
+        tiles: [
+            0x185683, 0x315A76, 0x394E67, 0x224565,
+            0x435463, 0x2E587D, 0x344755, 0x3E4856
+        ]
+    }
+}
+
+fn rgb(value: u32) -> ui.Color { ui.Color.from_rgb(value, 1.0) }
+
+fn fill(mut v: ui.View<Msg>, value: u32, radius: f32) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(rgb(value)), radius })
+}
+
+fn rule(mut v: ui.View<Msg>, key: str, p: Palette) {
+    v.rect(key, ui.Box { h: .Fixed(1.0), style: fill(mut v, p.line, 0.0) })
+}
+
+fn label(mut v: ui.View<Msg>, key: str, text: str, size: f32, color: u32, strong: bool) {
+    let face = if strong { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
+    let st = v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(rgb(color)) })
+    v.text(key, text, st)
+}
+
+fn right_label(mut v: ui.View<Msg>, key: str, text: str, width: f32, color: u32) {
+    let font = ui.Font.aligned(13.0, ui.FACE_REGULAR, .Right)
+    let st = v.style(ui.Style { font, color: .Some(rgb(color)) })
+    v.text_box(key, text, .Fixed(width), .Hug, st)
+}
+
+fn symbol(mut v: ui.View<Msg>, key: str, name: str, size: f32, color: u32) {
+    v.system_symbol(key, name, size, size, ui.FACE_REGULAR, .Color { color: rgb(color) })
+}
+
+fn command(mut v: ui.View<Msg>, p: Palette, key: str, icon: str, text: str, msg: Msg) {
+    let style = v.style(ui.Style {
+        hover_bg: .Some(rgb(p.hover)), pressed_bg: .Some(rgb(p.line)), radius: 4.0
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(32.0), gap: 8.0, pad: ui.Insets.xy(10.0, 0.0), align: .Center, style }) { mut v =>
+        v.on_click(msg)
+        if icon.len > 0 { symbol(mut v, "icon", icon, 16.0, p.text) }
+        if text.len > 0 { label(mut v, "text", text, 14.0, p.text, false) }
+    }
+}
+
+fn primary_button(mut v: ui.View<Msg>, p: Palette, text: str, msg: Msg) {
+    let style = v.style(ui.Style {
+        bg: .Some(rgb(p.accent)), hover_bg: .Some(rgb(p.accent_hover))
+        pressed_bg: .Some(rgb(p.accent_hover)), radius: 4.0, pad: ui.Insets.xy(22.0, 7.0)
+        font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(rgb(p.on_accent))
+    })
+    v.button_styled("choose", text, style, msg)
+}
+
+fn tab(mut v: ui.View<Msg>, p: Palette, key: str, title: str, msg: Msg, active: bool) {
+    let st = v.style(ui.Style { hover_bg: .Some(rgb(p.hover)), radius: 4.0 })
+    v.col(key, ui.Box { w: .Hug, h: .Fixed(37.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: st }) { mut v =>
+        v.on_click(msg)
+        v.space()
+        label(mut v, "text", title, 14.0, if active { p.text } else { p.secondary }, active)
+        v.space()
+        if active {
+            v.rect("indicator", ui.Box { w: .Fixed(22.0), h: .Fixed(3.0), style: fill(mut v, p.accent, 1.5) })
+        } else { v.spacer("space", .Fixed(1.0), .Fixed(3.0)) }
+    }
+}

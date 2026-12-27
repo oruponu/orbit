@@ -1,128 +1,122 @@
 namespace orbit
 
-const BG: u32 = 0x10141D
-const PANEL: u32 = 0x191F2B
-const LINE: u32 = 0x2C3545
-const INK: u32 = 0xF3F6FA
-const DIM: u32 = 0xA3ADC1
-const MINT: u32 = 0x7DE3C0
-const DARK: u32 = 0x101D2A
-const COLORS: [u32; 10] = [
-    0x78DFBE, 0x83BAFF, 0xB4A1F6, 0xFFBB86, 0x72CFDF,
-    0xF496AC, 0xCDDD84, 0x7F9EF7, 0xEAB5ED, 0x93C5AB
-]
-
-fn rgb(value: u32) -> ui.Color { ui.Color.from_rgb(value, 1.0) }
-
-fn fill(mut v: ui.View<Msg>, value: u32, radius: f32) -> ui.StyleId {
-    v.style(ui.Style { bg: .Some(rgb(value)), radius })
-}
-
-fn label(mut v: ui.View<Msg>, key: str, text: str, size: f32, color: u32, strong: bool) {
-    let face = if strong { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
-    let st = v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(rgb(color)) })
-    v.text(key, text, st)
-}
-
-fn button(mut v: ui.View<Msg>, key: str, text: str, msg: Msg, primary: bool) {
-    let st = v.style(ui.Style {
-        bg: .Some(rgb(if primary { MINT } else { LINE }))
-        hover_bg: .Some(rgb(if primary { 0xA6F2D9 } else { 0x3D495F }))
-        pressed_bg: .Some(rgb(if primary { 0x57C6A0 } else { 0x475773 }))
-        radius: 8.0, pad: ui.Insets.xy(15.0, 9.0)
-    })
-    v.row(key, ui.Box { w: .Hug, align: .Center, style: st }) { mut v =>
-        v.on_click(msg)
-        label(mut v, "text", text, 13.0, if primary { DARK } else { INK }, true)
-    }
-}
-
-fn mark(mut v: ui.View<Msg>) {
-    v.row("mark", ui.Box { w: .Hug, gap: 3.0 }) { mut v =>
-        v.rect("a", ui.Box { w: .Fixed(14.0), h: .Fixed(28.0), style: fill(mut v, MINT, 4.0) })
-        v.col("right", ui.Box { w: .Hug, gap: 3.0 }) { mut v =>
-            v.rect("b", ui.Box { w: .Fixed(12.0), h: .Fixed(15.0), style: fill(mut v, COLORS[1], 3.0) })
-            v.rect("c", ui.Box { w: .Fixed(12.0), h: .Fixed(10.0), style: fill(mut v, COLORS[2], 3.0) })
-        }
-    }
-}
+const TOOLBAR_H: f32 = 48.0
+const STATUS_H: f32 = 38.0
 
 fn draw_window(s: State, mut v: ui.View<Msg>) {
     let width = v.width()
     let height = v.height()
-    let root = fill(mut v, BG, 0.0)
+    let p = s.colors()
     v.key(.Char { ch: 'o' }, ui.Mods { cmd: true }, .Choose)
     v.key(.Char { ch: 'l' }, ui.Mods { cmd: true, shift: true }, .Language(!s.english))
     v.key(.Escape, ui.Mods {}, .Cancel)
     v.key(.Backspace, ui.Mods {}, .Up)
     v.key(.F { n: 5 }, ui.Mods {}, .Refresh)
-    v.col("root", ui.Box { h: .Fill, style: root, pad: ui.Insets.all(24.0), gap: 16.0 }) { mut v =>
-        v.row("toolbar", ui.Box { h: .Fixed(40.0), align: .Center, gap: 12.0 }) { mut v =>
-            mark(mut v)
-            label(mut v, "name", "Orbit", 24.0, INK, true)
-            v.space()
-            if s.target.len > 0 {
-                button(mut v, "cancel", s.tr(.Cancel), .Cancel, false)
-            } else if s.scan.ok {
-                if width >= 600.0 {
-                    let parent = parent_of(s.path)
-                    if parent.len > 0 && parent != s.path { button(mut v, "up", s.tr(.Up), .Up, false) }
-                    button(mut v, "refresh", s.tr(.Refresh), .Refresh, false)
-                }
-                button(mut v, "choose", s.tr(.Choose), .Choose, true)
-            }
-            button(mut v, "language", if s.english { "日本語" } else { "English" }, .Language(!s.english), false)
-        }
-        v.rect("line", ui.Box { h: .Fixed(1.0), style: fill(mut v, LINE, 0.0) })
+    v.col("root", ui.Box { h: .Fill, style: fill(mut v, p.surface, 0.0) }) { mut v =>
+        toolbar(mut v, s, width)
+        rule(mut v, "line", p)
         if s.target.len > 0 {
             progress(mut v, s, width)
         } else if s.scan.ok {
-            results(mut v, s, width, height)
+            results(mut v, s, width, height - TOOLBAR_H - STATUS_H - 2.0)
         } else {
             welcome(mut v, s, width, height)
         }
+        rule(mut v, "divider", p)
         status(mut v, s, width)
     }
 }
 
+fn toolbar(mut v: ui.View<Msg>, s: State, width: f32) {
+    let p = s.colors()
+    let bar = ui.Box {
+        h: .Fixed(TOOLBAR_H), align: .Center, gap: 4.0
+        style: fill(mut v, p.window, 0.0), pad: ui.Insets.xy(10.0, 0.0)
+    }
+    v.row("toolbar", bar) { mut v =>
+        if s.target.len > 0 {
+            command(mut v, p, "cancel", "xmark", s.tr(.Cancel), .Cancel)
+        } else if s.scan.ok {
+            let compact = width < 630.0
+            command(mut v, p, "choose", "folder", if width < 390.0 { "" } else { s.tr(.Choose) }, .Choose)
+            v.rect("sep", ui.Box { w: .Fixed(1.0), h: .Fixed(19.0), style: fill(mut v, p.line, 0.0) })
+            let parent = parent_of(s.path)
+            if parent.len > 0 && parent != s.path {
+                command(mut v, p, "up", "arrow.up", if compact { "" } else { s.tr(.Up) }, .Up)
+            }
+            command(mut v, p, "refresh", "arrow.clockwise", if compact { "" } else { s.tr(.Refresh) }, .Refresh)
+        } else {
+            v.spacer("edge", .Fixed(6.0), .Fixed(1.0))
+            label(mut v, "name", s.tr(.Usage), 15.0, p.text, true)
+        }
+        v.space()
+        command(mut v, p, "language", "globe", if s.english { "日本語" } else { "English" }, .Language(!s.english))
+    }
+}
+
 fn status(mut v: ui.View<Msg>, s: State, width: f32) {
-    v.row("status", ui.Box { h: .Fixed(36.0), align: .Center, gap: 12.0 }) { mut v =>
+    let p = s.colors()
+    let bar = ui.Box {
+        h: .Fixed(STATUS_H), align: .Center, gap: 12.0
+        pad: ui.Insets { left: 16.0, right: 10.0 }, style: fill(mut v, p.window, 0.0)
+    }
+    v.row("status", bar) { mut v =>
         let notice = s.notice_text()
         if notice.len > 0 {
-            label(mut v, "error", short_text(notice, width - 48.0, 13.0), 13.0, COLORS[3], false)
+            label(mut v, "error", short_text(notice, width - 36.0, 13.0), 13.0, p.warning, false)
         } else if s.target.len > 0 {
-            label(mut v, "esc", s.tr(.CancelHint), 13.0, DIM, false)
+            label(mut v, "esc", s.tr(.CancelHint), 13.0, p.secondary, false)
         } else if s.scan.ok {
             if s.selected is .Some(i) {
                 let e: view Entry = s.scan.entries[i]
-                label(mut v, "file", short_text(e.name, width - 340.0, 14.0), 14.0, INK, true)
-                label(mut v, "size", size_text(e.bytes), 13.0, MINT, true)
-            } else if s.types && width >= 550.0 {
-                label(mut v, "hint", s.tr(.TypesHint), 13.0, DIM, false)
-            } else if width >= 700.0 {
-                label(mut v, "hint", s.tr(.NavigateHint), 13.0, DIM, false)
+                let space = if width < 540.0 { width - 200.0 } else { width - 350.0 }
+                label(mut v, "file", short_text(e.name, space, 13.0), 13.0, p.text, false)
+                label(mut v, "size", size_text(e.bytes), 13.0, p.secondary, false)
+            } else if width >= 720.0 {
+                let hint = if s.types { s.tr(.TypesHint) } else { s.tr(.NavigateHint) }
+                label(mut v, "hint", hint, 13.0, p.secondary, false)
             }
             v.space()
-            button(mut v, "reveal", s.tr(.Reveal), .Reveal, false)
+            let text = if width < 540.0 { "" } else { s.tr(.Reveal) }
+            command(mut v, p, "reveal", "arrow.up.right.square", text, .Reveal)
         } else {
-            label(mut v, "hint", "Ctrl + O    ${s.tr(.Choose)}", 13.0, DIM, false)
+            label(mut v, "hint", "Ctrl+O    ${s.tr(.Choose)}", 13.0, p.secondary, false)
+        }
+    }
+}
+
+fn welcome(mut v: ui.View<Msg>, s: State, width: f32, height: f32) {
+    let p = s.colors()
+    v.col("welcome", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.col("intro", ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+            if height >= 390.0 {
+                symbol(mut v, "folder", "folder", 58.0, p.accent)
+                v.spacer("top", .Fixed(1.0), .Fixed(5.0))
+            }
+            label(mut v, "title", s.tr(.Intro), if width >= 480.0 { 22.0 } else { 17.0 }, p.text, true)
+            if width >= 390.0 && height >= 300.0 {
+                label(mut v, "detail", s.tr(.Description), 14.0, p.secondary, false)
+            }
+            v.spacer("gap", .Fixed(1.0), .Fixed(6.0))
+            primary_button(mut v, p, s.tr(.Choose), .Choose)
         }
     }
 }
 
 fn progress(mut v: ui.View<Msg>, s: State, width: f32) {
+    let p = s.colors()
     let n = s.work.result.files
-    v.col("progress", ui.Box { h: .Fill, justify: .Center, align: .Center, gap: 16.0 }) { mut v =>
-        label(mut v, "title", s.tr(.Scanning), 16.0, MINT, true)
-        label(mut v, "bytes", size_text(s.work.result.total), 42.0, INK, true)
+    v.col("progress", ui.Box { h: .Fill, justify: .Center, align: .Center, gap: 14.0 }) { mut v =>
+        label(mut v, "title", s.tr(.Scanning), 21.0, p.text, true)
+        label(mut v, "path", short_text(s.target, width - 48.0, 14.0), 14.0, p.secondary, false)
         let phase = s.ticks % 100
         let x = if phase < 50 { phase } else { 100 - phase }
-        let track = fill(mut v, LINE, 3.0)
-        v.row("track", ui.Box { w: .Fixed(260.0), h: .Fixed(5.0), style: track }) { mut v =>
+        let track = fill(mut v, p.line, 2.0)
+        v.row("track", ui.Box { w: .Fixed(260.0), h: .Fixed(4.0), style: track }) { mut v =>
             v.spacer("offset", .Fixed(x.to_f32() * 4.0), .Fixed(1.0))
-            v.rect("pulse", ui.Box { w: .Fixed(60.0), h: .Fill, style: fill(mut v, MINT, 3.0) })
+            v.rect("pulse", ui.Box { w: .Fixed(60.0), h: .Fill, style: fill(mut v, p.accent, 2.0) })
         }
-        label(mut v, "count", s.file_count(n), 16.0, INK, false)
-        label(mut v, "path", short_text(s.target, width - 64.0, 14.0), 14.0, DIM, false)
+        let count = "${s.file_count(n)}    ${size_text(s.work.result.total)}"
+        label(mut v, "count", count, 14.0, p.text, false)
     }
 }

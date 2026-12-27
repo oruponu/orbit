@@ -1,30 +1,5 @@
 namespace orbit
 
-fn welcome(mut v: ui.View<Msg>, s: State, width: f32, height: f32) {
-    v.row("welcome", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 62.0 }) { mut v =>
-        v.col("intro", ui.Box { w: .Hug, gap: 16.0 }) { mut v =>
-            label(mut v, "kicker", s.tr(.Usage), 13.0, MINT, true)
-            label(mut v, "title", s.tr(.Intro), if width >= 600.0 { 32.0 } else { 23.0 }, INK, true)
-            label(mut v, "detail", s.tr(.Description), 14.0, DIM, false)
-            v.spacer("gap", .Fixed(1.0), .Fixed(4.0))
-            button(mut v, "choose", s.tr(.Choose), .Choose, true)
-        }
-        if width >= 870.0 && height >= 490.0 {
-            let w = if width >= 1000.0 { 390.0f32 } else { 300.0f32 }
-            let h = w * 0.75
-            let art = treemap([36, 21, 14, 10, 8, 5, 3, 2, 1], w.to_f64(), h.to_f64())
-            v.stack("art", ui.Box.fixed(w, h)) { mut v =>
-                for tile in art {
-                    let style = fill(mut v, COLORS[tile.index], 10.0)
-                    v.col_ix(tile.index, position(tile, 3.0)) { mut v =>
-                        v.rect("block", ui.Box { style, ..ui.Box.fixed(tile.w.to_f32() - 6.0, tile.h.to_f32() - 6.0) })
-                    }
-                }
-            }
-        }
-    }
-}
-
 fn position(t: Tile, inset: f32) -> ui.Box {
     ui.Box {
         w: .Hug, h: .Hug,
@@ -33,23 +8,24 @@ fn position(t: Tile, inset: f32) -> ui.Box {
 }
 
 fn draw_tile(mut v: ui.View<Msg>, s: State, t: Tile) {
-    let w = t.w.to_f32() - 4.0
-    let h = t.h.to_f32() - 4.0
+    let p = s.colors()
+    let w = t.w.to_f32() - 2.0
+    let h = t.h.to_f32() - 2.0
     if w <= 0.0 || h <= 0.0 { return }
     let group = t.count > 1
     let i = t.index
     let active = !s.types && !group && s.selected == Option.Some(i)
-    let accent = if group { 0x95A2B9u32 } else { COLORS[i % 10] }
+    let accent = if group { p.line } else { p.tiles[i % 8] }
     let st = v.style(ui.Style {
         bg: .Some(rgb(accent))
-        hover_bg: if s.types { .None } else { .Some(ui.Color.mix_srgb(rgb(accent), rgb(INK), 0.16)) }
-        radius: 8.0, clip_children: true, border: .Some(rgb(INK))
-        border_w: if active { 3.0 } else { 0.0 }
+        hover_bg: if s.types { .None } else { .Some(ui.Color.mix_srgb(rgb(accent), rgb(p.accent), 0.16)) }
+        radius: 2.0, clip_children: true, border: .Some(rgb(p.accent))
+        border_w: if active { 2.0 } else { 0.0 }
     })
     let big = w >= 190.0 && h >= 110.0
     let pad = if big { 16.0f32 } else { 8.0f32 }
     let inner = ui.Box { w: .Fixed(w), h: .Fixed(h), style: st, gap: 4.0, pad: ui.Insets.all(pad) }
-    v.col_ix(i, position(t, 2.0)) { mut v =>
+    v.col_ix(i, position(t, 1.0)) { mut v =>
         v.col("tile", inner) { mut v =>
             if !s.types { v.on_click(if group { Msg.Page(i / PAGE_SIZE) } else { Msg.Visit(i) }) }
             if w >= 50.0 && h >= 33.0 {
@@ -58,17 +34,20 @@ fn draw_tile(mut v: ui.View<Msg>, s: State, t: Tile) {
                 } else if group {
                     s.other_items(t.count)
                 } else { s.scan.entries[i].name.clone() }
-                let size = if big { 19.0f32 } else { 13.0f32 }
-                let suffix = if !s.types && !group && s.scan.entries[i].folder && w >= 90.0 { "  ›" } else { "" }
-                let title = short_text(name, w - pad * 2.0 - if suffix.len > 0 { 18.0 } else { 0.0 }, size)
-                label(mut v, "name", "${title}${suffix}", size, DARK, true)
+                let size = if big { 17.0f32 } else { 13.0f32 }
+                let folder = !s.types && !group && s.scan.entries[i].folder && w >= 120.0
+                let title = short_text(name, w - pad * 2.0 - if folder { 25.0 } else { 0.0 }, size)
+                v.row("title", ui.Box { gap: 7.0, align: .Center }) { mut v =>
+                    if folder { symbol(mut v, "folder", "folder", size, p.text) }
+                    label(mut v, "name", title, size, p.text, true)
+                }
                 if h >= 60.0 && w >= 90.0 {
                     let bytes = if s.types { s.scan.exts[i].bytes } else { s.scan.entries[i].bytes }
                     for j in (i + 1)..(i + t.count) { bytes = bytes.saturating_add(s.scan.entries[j].bytes) }
-                    label(mut v, "size", size_text(bytes), if big { 16.0 } else { 12.0 }, DARK, false)
+                    label(mut v, "size", size_text(bytes), if big { 14.0 } else { 12.0 }, p.text, false)
                     if big {
                         v.spacer("space", .Fixed(1.0), .Fill)
-                        label(mut v, "share", share_text(bytes, s.scan.total), 15.0, DARK, true)
+                        label(mut v, "share", share_text(bytes, s.scan.total), 14.0, p.text, false)
                     }
                 }
             }
@@ -78,20 +57,20 @@ fn draw_tile(mut v: ui.View<Msg>, s: State, t: Tile) {
 
 fn map_panel(mut v: ui.View<Msg>, s: State, width: f32, height: f32) {
     if s.scan.total == 0 {
-        v.col("empty", ui.Box { w: .Fixed(width), h: .Fill, align: .Center, justify: .Center, style: fill(mut v, PANEL, 10.0) }) { mut v =>
+        v.col("empty", ui.Box { w: .Fixed(width), h: .Fill, align: .Center, justify: .Center }) { mut v =>
             let text = if s.scan.entries.len() == 0 { s.tr(.Empty) } else { s.tr(.AllZero) }
-            label(mut v, "hint", text, 15.0, DIM, false)
+            label(mut v, "hint", text, 15.0, s.colors().secondary, false)
         }
         return
     }
     let tiles = if s.types {
         let sizes: Vec<u64> = []
         for ext in s.scan.exts { sizes.push(ext.bytes) }
-        layout_tiles(sizes, width.to_f64(), height.to_f64(), false)
+        layout_tiles(sizes, width.to_f64() - 20.0, height.to_f64() - 20.0, false)
     } else {
-        treemap(s.sizes, width.to_f64(), height.to_f64())
+        treemap(s.sizes, width.to_f64() - 20.0, height.to_f64() - 20.0)
     }
-    v.stack("map", ui.Box.fixed(width, height)) { mut v =>
+    v.stack("map", ui.Box { pad: ui.Insets.all(10.0), ..ui.Box.fixed(width, height) }) { mut v =>
         for tile in tiles { draw_tile(mut v, s, tile) }
     }
 }

@@ -1,6 +1,6 @@
 namespace orbit
 
-const PAGE_SIZE: u64 = 8
+const PAGE_SIZE: u64 = 12
 
 fn size_text(bytes: u64) -> str {
     if bytes < 1024 { return "${bytes} B" }
@@ -32,6 +32,14 @@ fn short_text(text: str, space: f32, size: f32) -> str {
         if span > space { return "${text[0..end]}…" }
     }
     text.clone()
+}
+
+fn path_text(path: str, space: f32) -> str {
+    let clipped = short_text(path, space, 15.0)
+    if clipped == path { return clipped }
+    let folder = std.path.file_name_in(std.path.host_flavor(), path) ?? ""
+    if folder.len == 0 { return clipped }
+    short_text("…\\${folder}", space, 15.0)
 }
 
 fn tile_weights(scan: Scan) -> Vec<u64> {
