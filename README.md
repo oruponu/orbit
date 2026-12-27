@@ -55,6 +55,8 @@ blood lint --frozen
 blood test --frozen --engine native
 ```
 
-The [scanner](scan.blood) reads directory entries in parallel through a [Windows directory reader](directory.c) that returns names and sizes together. A [background worker](worker.blood) sends progress and completed results to the UI. With a single execution thread, Orbit processes short batches between UI events. In-flight reads finish before the worker stops.
+The [Windows directory reader](directory.c) returns names and sizes together. Up to 12 readers process directories concurrently. The [background worker](worker.blood) adds each page to the [scan totals](scan.blood) as it arrives and schedules more work without waiting for slower directories. At most 64 reads are queued or in progress, including pages waiting for aggregation.
+
+Cancellation stops new requests and lets outstanding reads finish so the worker can close their handles. With a single execution thread, Orbit reads one page at a time and yields between UI events.
 
 The scanner, treemap layout and interface are written in Blood. The [Windows shell bridge](windows.c) handles the folder picker, Explorer integration, language preferences and color mode detection.
