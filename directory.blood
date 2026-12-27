@@ -35,7 +35,7 @@ layer WindowsDirectories: Directories needs { DirectoryApi } {
             if n <= 0 {
                 DirectoryApi.close(handle)
                 if n < 0 {
-                    page.ok = false
+                    page.ok = page.entries.len() > 0
                     page.skipped += 1
                 }
                 return page
