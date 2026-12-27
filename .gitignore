@@ -1,0 +1,11 @@
+.blood/
+/.tools/
+/build/
+/orbit
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
