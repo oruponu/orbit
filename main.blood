@@ -6,7 +6,15 @@ enum Msg {
     Items, Types, Page(u64), Language(bool)
 }
 
+struct Parent {
+    path: str,
+    scan: Scan,
+    slot: u64,
+    stale: bool = false,
+}
+
 struct State {
+    parents: Vec<Parent> = []
     path: str = ""
     scan: Scan = Scan {}
     sizes: Vec<u64> = []
@@ -37,6 +45,16 @@ fn begin(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs { Scanner } {
     cmds.after(std.time.millis(1), .Step(s.generation))
 }
 
+fn display_scan(mut s: State, move path: str, move scan: Scan) {
+    s.path = path
+    s.scan = scan
+    s.sizes = tile_weights(s.scan)
+    s.selected = .None
+    s.page = 0
+    s.types = false
+    s.notice = .None
+}
+
 fn advance(mut s: State, mut cmds: ui.Cmds<Msg>) needs { Scanner } {
     if !Scanner.poll(s.generation, mut s.work) {
         s.ticks += 1
@@ -44,12 +62,15 @@ fn advance(mut s: State, mut cmds: ui.Cmds<Msg>) needs { Scanner } {
         return
     }
     if s.work.result.ok {
-        s.path = s.target.clone()
-        s.scan = s.work.result
-        s.sizes = tile_weights(s.scan)
-        s.selected = .None
-        s.page = 0
-        s.types = false
+        if s.target == s.path {
+            s.work.result.tree.name = s.scan.tree.name.clone()
+            for i in 0..s.parents.len() { s.parents[i].stale = true }
+        } else {
+            s.parents = []
+        }
+        let path = s.target.clone()
+        let scan = std.mem.replace(mut s.work.result, Scan {})
+        display_scan(mut s, move path, move scan)
     } else {
         s.notice = .Read(s.target.clone())
     }
@@ -64,16 +85,36 @@ fn choose(mut s: State, mut cmds: ui.Cmds<Msg>) needs { OrbitShell, Scanner } {
     }
 }
 
-fn visit(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) needs { Scanner } {
+fn visit(mut s: State, i: u64) {
     if i >= s.scan.entries.len() { return }
     if s.scan.entries[i].folder {
         let next = std.path.join_in(std.path.host_flavor(), s.path, s.scan.entries[i].name)
-        begin(mut s, next, mut cmds)
+        let slot = s.scan.entries[i].child
+        if slot >= s.scan.tree.children.len() || !s.scan.tree.children[slot].ok {
+            s.notice = .Read(next)
+            return
+        }
+        // Move the subtree into view and leave its slot in the parent for the return trip.
+        let child = std.mem.replace(mut s.scan.tree.children[slot], Folder {})
+        let previous = std.mem.replace(mut s.scan, Scan {})
+        s.parents.push(Parent { path: s.path.clone(), scan: previous, slot })
+        display_scan(mut s, move next, folder_view(move child))
     } else {
         s.selected = .Some(i)
         s.page = i / PAGE_SIZE
         s.types = false
         s.notice = .None
+    }
+}
+
+fn go_up(mut s: State, mut cmds: ui.Cmds<Msg>) needs { Scanner } {
+    if (try s.parents.pop()) is .Ok(parent) {
+        parent.scan.tree.children[parent.slot] = std.mem.replace(mut s.scan.tree, Folder {})
+        let scan = if parent.stale { folder_view(move parent.scan.tree) } else { move parent.scan }
+        display_scan(mut s, move parent.path, move scan)
+    } else {
+        let parent = parent_of(s.path)
+        if parent != s.path { begin(mut s, parent, mut cmds) }
     }
 }
 
@@ -100,17 +141,15 @@ fn update(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Scanner, Orbit
             let path = s.path.clone()
             begin(mut s, path, mut cmds)
         }
-        .Up => {
-            let parent = parent_of(s.path)
-            if parent != s.path { begin(mut s, parent, mut cmds) }
-        }
-        .Visit(i) => visit(mut s, i, mut cmds)
+        .Up => go_up(mut s, mut cmds)
+        .Visit(i) => visit(mut s, i)
         .Page(p) => {
             s.page = p
             s.types = false
         }
         .Items => s.types = false
         .Types => {
+            load_extensions(mut s.scan)
             s.types = true
             s.selected = .None
         }

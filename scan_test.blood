@@ -179,6 +179,10 @@ test "permission denied on a child yields a partial scan, on the root an error" 
             assert s.ok && s.skipped == 1
             assert s.total == 1 && s.files == 1
             assert !scan_folder("top/locked").ok
+            let state = State { path: "top", scan: s }
+            visit(mut state, 1)
+            assert state.path == "top" && state.notice is .Read(_)
+            assert state.target.len == 0 && state.scan.total == 1
         }
     }
 }

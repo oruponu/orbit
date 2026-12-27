@@ -40,7 +40,78 @@ test "the language control stays accessible in both themes and compact windows" 
     }
 }
 
-test "navigation replaces results only after a successful scan" {
+test "folder navigation uses the original scan even when the files disappear" {
+    provide { std.sys.MemFs, MemoryDirectories, InlineScanner, std.tasks.PoolTasks, OrbitShell } {
+        std.sys.Fs.make_dir_all("root/資料/inner")?
+        std.sys.Fs.make_dir_all("root/empty")?
+        std.sys.write_text("root/資料/inner/file.TXT", "abc")?
+        std.sys.Fs.symlink("inner", "root/資料/alias")?
+        let s = State { path: "root" }
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut s, .Refresh, mut cmds)
+        update(mut s, .Step(s.generation), mut cmds)
+        let id = s.generation
+        assert s.scan.ok && s.scan.total == 3 && s.scan.skipped == 1
+        std.sys.Fs.remove_tree("root/資料/inner")?
+
+        update(mut s, .Visit(0), mut cmds)
+        assert s.path.ends_with("資料") && s.target.len == 0 && s.generation == id
+        assert s.scan.entries[0].name == "inner" && s.scan.skipped == 1
+        update(mut s, .Visit(0), mut cmds)
+        assert s.path.ends_with("inner") && s.scan.files == 1 && s.scan.skipped == 0
+        assert s.scan.entries[0].name == "file.TXT" && s.sizes[0] == 3
+        update(mut s, .Visit(0), mut cmds)
+        assert s.selected == Option.Some(0u64)
+        update(mut s, .Types, mut cmds)
+        assert s.types && s.selected is .None
+        assert s.scan.exts.len() == 1 && s.scan.exts[0].name == ".txt"
+        update(mut s, .Up, mut cmds)
+        assert s.path.ends_with("資料") && !s.types
+        update(mut s, .Up, mut cmds)
+        assert s.path == "root" && s.scan.total == 3
+        update(mut s, .Visit(1), mut cmds)
+        assert s.path.ends_with("empty") && s.scan.ok && s.scan.entries.len() == 0
+        update(mut s, .Types, mut cmds)
+        assert s.scan.total == 0 && s.scan.files == 0 && s.scan.exts.len() == 0
+        update(mut s, .Up, mut cmds)
+        assert s.path == "root" && s.target.len == 0 && s.generation == id
+    }
+}
+
+test "refreshing a nested folder updates ancestor totals and sort order" {
+    provide { std.sys.MemFs, MemoryDirectories, InlineScanner, std.tasks.PoolTasks, OrbitShell } {
+        std.sys.Fs.make_dir_all("root/a/sub")?
+        std.sys.Fs.make_dir_all("root/b")?
+        std.sys.write_text("root/a/sub/old.txt", "abc")?
+        std.sys.write_text("root/b/other.bin", "12345")?
+        let s = State { path: "root" }
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut s, .Refresh, mut cmds)
+        update(mut s, .Step(s.generation), mut cmds)
+        update(mut s, .Visit(1), mut cmds)
+        update(mut s, .Visit(0), mut cmds)
+        assert s.path.ends_with("sub") && s.scan.total == 3
+        std.sys.write_text("root/a/sub/new.TXT", "abcd")?
+        update(mut s, .Refresh, mut cmds)
+        let id = s.generation
+        assert s.target == s.path
+        update(mut s, .Step(id), mut cmds)
+        assert s.scan.files == 2 && s.scan.total == 7
+        update(mut s, .Up, mut cmds)
+        assert s.scan.entries[0].bytes == 7 && s.sizes[0] == 7
+        update(mut s, .Up, mut cmds)
+        assert s.path == "root" && s.scan.files == 3 && s.scan.total == 12
+        assert s.scan.entries[0].name == "a" && s.scan.entries[0].bytes == 7
+        update(mut s, .Types, mut cmds)
+        assert s.scan.exts[0].name == ".txt" && s.scan.exts[0].bytes == 7
+        update(mut s, .Items, mut cmds)
+        update(mut s, .Visit(1), mut cmds)
+        assert s.path.ends_with("b") && s.scan.entries[0].name == "other.bin"
+        assert s.target.len == 0 && s.generation == id
+    }
+}
+
+test "cancelled and failed refreshes preserve the last navigable scan" {
     provide { std.sys.MemFs, MemoryDirectories, InlineScanner, std.tasks.PoolTasks, OrbitShell } {
         std.sys.Fs.make_dir_all("root/sub")?
         std.sys.write_text("root/sub/file.txt", "abc")?
@@ -48,27 +119,42 @@ test "navigation replaces results only after a successful scan" {
         let cmds = ui.Cmds.new<Msg>()
         update(mut s, .Refresh, mut cmds)
         update(mut s, .Step(s.generation), mut cmds)
-        assert s.scan.ok && s.scan.total == 3 && s.sizes[0] == 3
         update(mut s, .Visit(0), mut cmds)
+        std.sys.Fs.remove_tree("root/sub")?
+        update(mut s, .Refresh, mut cmds)
         let old = s.generation
         update(mut s, .Cancel, mut cmds)
-        assert s.target.len == 0 && s.path == "root"
-        update(mut s, .Visit(0), mut cmds)
+        assert s.target.len == 0 && s.path.ends_with("sub") && s.scan.total == 3
+        update(mut s, .Refresh, mut cmds)
         update(mut s, .Step(old), mut cmds)
-        assert s.path == "root" && s.target.len > 0
+        assert s.target.len > 0 && s.scan.total == 3
         update(mut s, .Step(s.generation), mut cmds)
-        assert s.scan.entries[0].name == "file.txt"
-        update(mut s, .Visit(0), mut cmds)
-        assert s.selected == Option.Some(0u64)
-        update(mut s, .Types, mut cmds)
-        assert s.types && s.selected is .None
+        assert s.path.ends_with("sub") && s.scan.total == 3 && s.notice is .Read(_)
         update(mut s, .Up, mut cmds)
-        update(mut s, .Step(s.generation), mut cmds)
-        assert s.path == "root" && !s.types
-        std.sys.Fs.remove_tree("root/sub")?
+        assert s.path == "root" && s.scan.total == 3
         update(mut s, .Visit(0), mut cmds)
+        assert s.target.len == 0 && s.scan.entries[0].name == "file.txt"
+    }
+}
+
+test "going above the snapshot scans once and opens siblings from the new results" {
+    provide { std.sys.MemFs, MemoryDirectories, InlineScanner, OrbitShell } {
+        std.sys.Fs.make_dir_all("root/first")?
+        std.sys.Fs.make_dir_all("root/second")?
+        std.sys.write_text("root/second/file", "abc")?
+        let s = State { path: "root/first" }
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut s, .Refresh, mut cmds)
         update(mut s, .Step(s.generation), mut cmds)
-        assert s.path == "root" && s.scan.total == 3 && s.notice is .Read(_)
+        let initial = s.generation
+        update(mut s, .Up, mut cmds)
+        assert s.target == "root" && s.generation == initial + 1
+        update(mut s, .Step(s.generation), mut cmds)
+        update(mut s, .Visit(0), mut cmds)
+        assert s.path.ends_with("second") && s.scan.files == 1
+        update(mut s, .Up, mut cmds)
+        assert s.path == "root" && s.scan.total == 3
+        assert s.target.len == 0 && s.generation == initial + 1
     }
 }
 
