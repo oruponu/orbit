@@ -1,17 +1,69 @@
 namespace orbit
 
-priv fn scan_folder(path: str) -> Scan needs { std.sys.Fs, std.tasks.Tasks } {
+layer MemoryDirectories: Directories needs { std.sys.Fs } {
+    fn read(path: str, cursor: u64) -> DirectoryPage {
+        let failed = DirectoryPage { ok: false, skipped: 1 }
+        let .Ok(info) = try std.sys.Fs.stat(path) else { return failed }
+        if !(info.kind is .Dir) { return failed }
+        let .Ok(listing) = try std.sys.Fs.list_lossless(path) else { return failed }
+        let page = DirectoryPage { skipped: listing.invalid.len() }
+        for item in move listing.entries {
+            if item.kind is .Dir {
+                page.entries.push(Entry { name: item.name, bytes: 0, folder: true })
+            } else if item.kind is .File {
+                let child = std.path.join_in(std.path.host_flavor(), path, item.name)
+                if (try std.sys.Fs.stat(child)) is .Ok(file) {
+                    page.entries.push(Entry { name: item.name, bytes: file.len, folder: false })
+                } else {
+                    page.skipped += 1
+                }
+            } else {
+                page.skipped += 1
+            }
+        }
+        page
+    }
+    fn close(cursor: u64) {}
+}
+
+priv fn scan_folder(path: str) -> Scan needs { Directories, std.tasks.Tasks } {
     let work = start_scan(path)
     while !scan_step(mut work, 1024) {}
     work.result
 }
 
-test "parallel metadata batches agree with single-entry steps" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks } {
-        std.sys.Fs.make_dir_all("dir/内")?
+test "native directory pages preserve totals after cancellation and restart" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.tasks.PoolTasks, DirectoryApi, WindowsDirectories } {
+        let tmp = std.r#test.TempDir.with_prefix("orbit")?
+        defer std.r#test.TempDir.close(move tmp)?
+        std.sys.Fs.make_dir_all(tmp.join("資料")?)?
+        std.sys.Fs.make_dir_all(tmp.join("other")?)?
+        for i in 0..257u64 {
+            std.sys.write_text(tmp.join("資料/文書${i}.TXT")?, "あ")?
+            std.sys.write_text(tmp.join("other/item${i}.txt")?, "a")?
+        }
+        let work = start_scan(tmp.path())
+        assert !scan_step(mut work, 1)
+        assert !scan_step(mut work, 2)
+        assert work.result.files > 0 && work.result.files < 514
+        cancel_scan(mut work)
+        assert work.result.files == 0
+        let result = scan_folder(tmp.path())
+        assert result.ok && result.skipped == 0 && result.files == 514
+        assert result.total == 1028 && result.entries.len() == 2
+        assert result.entries[0].name == "資料" && result.entries[0].bytes == 771
+        assert result.entries[1].name == "other" && result.entries[1].bytes == 257
+        assert result.exts.len() == 1 && result.exts[0].name == ".txt"
+        assert !scan_folder(tmp.join("other/item0.txt")?).ok
+    }
+}
+
+test "parallel directory batches agree with one directory at a time" {
+    provide { std.sys.MemFs, MemoryDirectories, std.tasks.PoolTasks } {
         for i in 0..72u64 {
+            std.sys.Fs.make_dir_all("dir/内${i}/sub")?
             std.sys.write_text("dir/file${i}.bin", "abc")?
-            std.sys.write_text("dir/内/file${i}.${i % 7}", "あ")?
+            std.sys.write_text("dir/内${i}/sub/file${i}.${i % 7}", "あ")?
         }
         std.sys.Fs.symlink("file1.bin", "dir/alias")?
         let serial = start_scan("dir")
@@ -40,7 +92,7 @@ test "parallel metadata batches agree with single-entry steps" {
 }
 
 test "counts logical bytes only at the top level, including Unicode and empty folders" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+    provide { std.sys.MemFs, MemoryDirectories, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all("base/資料/原稿")?
         std.sys.Fs.make_dir_all("base/empty")?
         std.sys.write_text("base/資料/原稿/一.txt", "あ")?
@@ -66,7 +118,7 @@ test "counts logical bytes only at the top level, including Unicode and empty fo
 }
 
 test "distinguishes an empty directory from a missing path or a file" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+    provide { std.sys.MemFs, MemoryDirectories, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all("empty")?
         std.sys.write_text("file", "1")?
         let empty = scan_folder("empty")
@@ -77,7 +129,7 @@ test "distinguishes an empty directory from a missing path or a file" {
 }
 
 test "skips file links and directory loops, even as the selected root" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+    provide { std.sys.MemFs, MemoryDirectories, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all("top/nested")?
         std.sys.write_text("top/data", "1234")?
         std.sys.Fs.symlink("../data", "top/nested/linked")?
@@ -91,7 +143,7 @@ test "skips file links and directory loops, even as the selected root" {
 }
 
 test "a vanished child does not discard other results between steps" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+    provide { std.sys.MemFs, MemoryDirectories, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all("top/sub")?
         std.sys.write_text("top/readme", "abc")?
         let w = start_scan("top")
@@ -114,11 +166,11 @@ priv layer RestrictedFs: std.sys.Fs needs { std.sys.Fs } {
 }
 
 test "permission denied on a child yields a partial scan, on the root an error" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+    provide { std.sys.MemFs, MemoryDirectories, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all("top/locked")?
         std.sys.write_text("top/locked/hidden", "123")?
         std.sys.write_text("top/readme", "a")?
-        provide { RestrictedFs } {
+        provide { RestrictedFs, MemoryDirectories } {
             let s = scan_folder("top")
             assert s.ok && s.skipped == 1
             assert s.total == 1 && s.files == 1
@@ -128,7 +180,7 @@ test "permission denied on a child yields a partial scan, on the root an error" 
 }
 
 test "collects all remaining extension groups in Other" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+    provide { std.sys.MemFs, MemoryDirectories, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all("root")?
         for i in 0..7u64 { std.sys.write_text("root/file.${i}", "xy")? }
         let s = scan_folder("root")

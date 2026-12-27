@@ -25,14 +25,13 @@ pub struct Scan {
 priv struct PendingDir {
     path: str = "",
     owner: Option<u64> = .None,
+    cursor: u64 = 0,
 }
 
 pub struct ScanWork {
     result: Scan = Scan {},
     priv pending: Vec<PendingDir> = [],
-    priv current: PendingDir = PendingDir {},
-    priv children: Vec<std.sys.DirEntry> = [],
-    priv index: u64 = 0,
+    priv active: Vec<PendingDir> = [],
     priv ext_index: Map<str, u64> = Map.new<str, u64>(),
     priv finished: bool = false,
 }
@@ -59,61 +58,37 @@ priv fn record_extension(mut groups: Vec<Ext>, mut index: Map<str, u64>, name: s
     groups[row].bytes = groups[row].bytes.saturating_add(bytes)
 }
 
-priv fn open_next_dir(mut work: ScanWork) needs { std.sys.Fs } {
-    work.current = work.pending.pop() ?? PendingDir {}
-    work.index = 0
-    work.children = []
-    let path = work.current.path
-    // stat is non-following. Recheck directories when dequeued, including the root.
-    if (try std.sys.Fs.stat(path)) is .Ok(info) && info.kind is .Dir {
-        if (try std.sys.Fs.list_lossless(path)) is .Ok(listing) {
-            work.result.ok = true
-            work.result.skipped += listing.invalid.len()
-            work.children = listing.entries
-            return
-        }
-    }
-    work.result.skipped += 1
-}
-
-priv fn file_size(parent: str, item: std.sys.DirEntry) -> Option<u64> needs { std.sys.Fs } {
-    if item.kind is .File {
-        let path = std.path.join_in(std.path.host_flavor(), parent, item.name)
-        if (try std.sys.Fs.stat(path)) is .Ok(info) && info.kind is .File { return .Some(info.len) }
-    }
-    .None
-}
-
-priv fn record_child(mut work: ScanWork, size: Option<u64>) {
-    let i = work.index
-    work.index += 1
-    let item: view std.sys.DirEntry = work.children[i]
-    if item.kind is .Dir {
-        let path = std.path.join_in(std.path.host_flavor(), work.current.path, item.name)
-        let owner = match work.current.owner {
-            .Some(row) => row,
-            .None => {
-                let row = work.result.entries.len()
-                work.result.entries.push(Entry { name: item.name.clone(), bytes: 0, folder: true })
-                row
+priv fn record_page(mut work: ScanWork, move dir: PendingDir, move page: DirectoryPage) {
+    work.result.skipped += page.skipped
+    if page.ok { work.result.ok = true }
+    for item in move page.entries {
+        if item.folder {
+            let path = std.path.join_in(std.path.host_flavor(), dir.path, item.name)
+            let owner = match dir.owner {
+                .Some(row) => row,
+                .None => {
+                    let row = work.result.entries.len()
+                    work.result.entries.push(item)
+                    row
+                }
+            }
+            work.pending.push(PendingDir { path, owner: .Some(owner) })
+        } else {
+            let bytes = item.bytes
+            work.result.total = work.result.total.saturating_add(bytes)
+            work.result.files += 1
+            record_extension(mut work.result.exts, mut work.ext_index, item.name, bytes)
+            match dir.owner {
+                .Some(row) => {
+                    work.result.entries[row].bytes = work.result.entries[row].bytes.saturating_add(bytes)
+                }
+                .None => work.result.entries.push(item)
             }
         }
-        work.pending.push(PendingDir { path, owner: .Some(owner) })
-        return
     }
-
-    if size is .Some(bytes) {
-        match work.current.owner {
-            .Some(row) => {
-                work.result.entries[row].bytes = work.result.entries[row].bytes.saturating_add(bytes)
-            }
-            .None => work.result.entries.push(Entry { name: item.name.clone(), bytes, folder: false })
-        }
-        work.result.total = work.result.total.saturating_add(bytes)
-        work.result.files += 1
-        record_extension(mut work.result.exts, mut work.ext_index, item.name, bytes)
-    } else {
-        work.result.skipped += 1
+    if page.cursor != 0 {
+        dir.cursor = page.cursor
+        work.active.push(dir)
     }
 }
 
@@ -135,38 +110,31 @@ priv fn finish_scan(mut result: Scan) {
     }
 }
 
-// One unit checks a child or lists a directory. Drop the work to cancel.
-pub fn scan_step(mut work: ScanWork, budget: u64) -> bool needs { std.sys.Fs, std.tasks.Tasks } {
+pub fn cancel_scan(mut work: ScanWork) needs { Directories } {
+    for dir in work.active { Directories.close(dir.cursor) }
+    work = ScanWork {}
+}
+
+// Resume open directories first so large trees cannot accumulate handles.
+pub fn scan_step(mut work: ScanWork, budget: u64) -> bool needs { Directories, std.tasks.Tasks } {
     if work.finished { return true }
-    let remaining = budget
-    while remaining > 0 {
-        if work.index < work.children.len() {
-            let available = work.children.len() - work.index
-            let count = if available < remaining { available } else { remaining }
-            if count >= 12 {
-                let batch = work.children.view_of()[work.index..work.index + count]
-                let parent: view str = work.current.path
-                let sizes = std.tasks.par_map(batch, |item: std.sys.DirEntry| -> Option<u64> {
-                    file_size(parent, item)
-                })
-                for size in sizes { record_child(mut work, size) }
-            } else {
-                for _ in 0..count {
-                    let size = file_size(work.current.path, work.children[work.index])
-                    record_child(mut work, size)
-                }
-            }
-            remaining -= count
-        } else if work.pending.len() > 0 {
-            open_next_dir(mut work)
-            remaining -= 1
-        } else {
-            break
-        }
+    let batch: Vec<PendingDir> = []
+    let limit = if budget < 64 { budget } else { 64u64 }
+    while batch.len() < limit {
+        if (try work.active.pop()) is .Ok(dir) { batch.push(dir) }
+        else if (try work.pending.pop()) is .Ok(dir) { batch.push(dir) }
+        else { break }
     }
-    if work.index < work.children.len() || work.pending.len() > 0 { return false }
+    let pages = std.tasks.for_n_bounded(batch.len(), 12, |i: u64| -> DirectoryPage {
+        let dir: view PendingDir = batch[batch.len() - 1 - i]
+        Directories.read(dir.path, dir.cursor)
+    })
+    for page in move pages {
+        let dir = batch.pop() ?? PendingDir {}
+        record_page(mut work, move dir, move page)
+    }
+    if work.pending.len() > 0 || work.active.len() > 0 { return false }
     finish_scan(mut work.result)
-    work.children = []
     work.ext_index = Map.new<str, u64>()
     work.finished = true
     true

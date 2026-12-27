@@ -1,0 +1,56 @@
+namespace orbit
+
+struct DirectoryPage {
+    entries: Vec<Entry> = [],
+    skipped: u64 = 0,
+    cursor: u64 = 0,
+    ok: bool = true,
+}
+
+shareable service Directories {
+    fn read(path: str, cursor: u64) -> DirectoryPage
+    fn close(cursor: u64)
+}
+
+shareable extern service DirectoryApi {
+    fn open(path: [u8]) -> u64 = "orbit_directory_open"
+    fn next(cursor: u64, mut name: [u8], mut size: [u64]) -> i32 = "orbit_directory_next"
+    fn close(cursor: u64) = "orbit_directory_close"
+}
+
+layer WindowsDirectories: Directories needs { DirectoryApi } {
+    fn read(path: str, cursor: u64) -> DirectoryPage {
+        let handle = if cursor == 0 { DirectoryApi.open(path) } else { cursor }
+        if handle == 0 { return DirectoryPage { ok: false, skipped: 1 } }
+
+        let page = DirectoryPage {}
+        let name = [0u8; 1024]
+        let size = [0u64; 1]
+        for _ in 0..256u64 {
+            let n = DirectoryApi.next(handle, mut name, mut size)
+            if n == -1 {
+                page.skipped += 1
+                continue
+            }
+            if n <= 0 {
+                DirectoryApi.close(handle)
+                if n < 0 {
+                    page.ok = false
+                    page.skipped += 1
+                }
+                return page
+            }
+            let text = std.text.from_utf8_slice(name[0..n.to_u64()]) ?? ""
+            if text.len == 0 {
+                page.skipped += 1
+                continue
+            }
+            let folder = size[0] == std.u64.MAX
+            page.entries.push(Entry { name: text, bytes: if folder { 0 } else { size[0] }, folder })
+        }
+        page.cursor = handle
+        page
+    }
+
+    fn close(cursor: u64) { DirectoryApi.close(cursor) }
+}

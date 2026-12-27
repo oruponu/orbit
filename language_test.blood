@@ -1,7 +1,7 @@
 namespace orbit
 
 test "switching languages keeps an active scan and translates its status" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OrbitShell } {
+    provide { std.sys.MemFs, MemoryDirectories, std.tasks.PoolTasks, OrbitShell } {
         let s = State { path: "docs" }
         let cmds = ui.Cmds.new<Msg>()
         begin(mut s, "資料", mut cmds)
@@ -20,7 +20,7 @@ test "switching languages keeps an active scan and translates its status" {
 }
 
 test "language changes preserve navigation and file selection" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OrbitShell } {
+    provide { std.sys.MemFs, MemoryDirectories, std.tasks.PoolTasks, OrbitShell } {
         let s = State { path: "root" }
         let cmds = ui.Cmds.new<Msg>()
         std.sys.Fs.make_dir_all("root")?

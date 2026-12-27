@@ -41,7 +41,7 @@ test "the language control stays accessible in both themes and compact windows" 
 }
 
 test "navigation replaces results only after a successful scan" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OrbitShell } {
+    provide { std.sys.MemFs, MemoryDirectories, std.tasks.PoolTasks, OrbitShell } {
         std.sys.Fs.make_dir_all("root/sub")?
         std.sys.write_text("root/sub/file.txt", "abc")?
         let s = State { path: "root" }

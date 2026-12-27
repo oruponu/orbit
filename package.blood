@@ -11,10 +11,11 @@ Package {
     ffi: Ffi {
         symbols: [
             "orbit_preferred_english", "orbit_save_english", "orbit_prefer_dark",
-            "orbit_pick_folder", "orbit_reveal"
+            "orbit_pick_folder", "orbit_reveal",
+            "orbit_directory_open", "orbit_directory_next", "orbit_directory_close"
         ]
         windows: Link {
-            c_sources: ["windows.c"]
+            c_sources: ["windows.c", "directory.c"]
             c_flags: ["-std=c11", "-Wall", "-Wextra"]
             libs: ["shell32", "ole32", "user32", "uuid", "advapi32"]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
