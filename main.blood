@@ -1,0 +1,145 @@
+namespace orbit
+
+@derive(Copy, Eq)
+enum Msg {
+    Choose, Refresh, Up, Cancel, Step(u64), Visit(u64), Reveal,
+    Items, Types, Page(u64)
+}
+
+struct State {
+    path: str = ""
+    scan: Scan = Scan {}
+    target: str = ""
+    work: ScanWork = ScanWork {}
+    generation: u64 = 0
+    selected: Option<u64> = .None
+    types: bool = false
+    page: u64 = 0
+    notice: str = ""
+}
+
+fn parent_of(path: str) -> str {
+    std.path.parent_in(std.path.host_flavor(), path) ?? ""
+}
+
+fn begin(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) {
+    if path.len == 0 { return }
+    s.generation += 1
+    s.target = path.clone()
+    s.work = start_scan(path)
+    s.notice = ""
+    cmds.after(std.time.millis(1), .Step(s.generation))
+}
+
+fn advance(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs } {
+    let start = std.perf.now_ns()
+    while !scan_step(mut s.work, 64) {
+        if std.perf.now_ns() - start >= 12000000 {
+            cmds.after(std.time.millis(1), .Step(s.generation))
+            return
+        }
+    }
+    if s.work.result.ok {
+        s.path = s.target.clone()
+        s.scan = s.work.result
+        s.selected = .None
+        s.page = 0
+        s.types = false
+    } else {
+        s.notice = "フォルダーを読み取れませんでした  ${s.target}"
+    }
+    s.target = ""
+    s.work = ScanWork {}
+}
+
+fn choose(mut s: State, mut cmds: ui.Cmds<Msg>) needs { OrbitShell } {
+    if pick_folder() is .Some(path) {
+        if path.len == 0 { s.notice = "フォルダー選択画面を開けませんでした" }
+        else { begin(mut s, path, mut cmds) }
+    }
+}
+
+fn visit(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) {
+    if i >= s.scan.entries.len() { return }
+    if s.scan.entries[i].folder {
+        let next = std.path.join_in(std.path.host_flavor(), s.path, s.scan.entries[i].name)
+        begin(mut s, next, mut cmds)
+    } else {
+        s.selected = .Some(i)
+        s.page = i / PAGE_SIZE
+        s.types = false
+        s.notice = ""
+    }
+}
+
+fn update(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, OrbitShell } {
+    if msg is .Step(id) {
+        if id == s.generation && s.target.len > 0 { advance(mut s, mut cmds) }
+        return
+    }
+    if msg is .Cancel {
+        s.target = ""
+        s.work = ScanWork {}
+        s.selected = .None
+        s.notice = ""
+        return
+    }
+    if s.target.len > 0 { return }
+    match msg {
+        .Choose => choose(mut s, mut cmds)
+        .Refresh => {
+            let path = s.path.clone()
+            begin(mut s, path, mut cmds)
+        }
+        .Up => {
+            let parent = parent_of(s.path)
+            if parent != s.path { begin(mut s, parent, mut cmds) }
+        }
+        .Visit(i) => visit(mut s, i, mut cmds)
+        .Page(p) => {
+            s.page = p
+            s.types = false
+        }
+        .Items => s.types = false
+        .Types => s.types = true
+        .Reveal => {
+            let path = match s.selected {
+                .Some(i) => std.path.join_in(std.path.host_flavor(), s.path, s.scan.entries[i].name)
+                .None => s.path.clone()
+            }
+            if !reveal(path) {
+                s.notice = "エクスプローラーで表示できませんでした"
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.SystemEnv, std.sys.FsSys, std.sys.SystemFs, OrbitShell } {
+        let win = ui.Window.open(1080.0, 720.0, "Orbit", .Dark, .Standard {})
+        if !win.is_open() { return 2 }
+        defer win.close()
+        let scene = ui.Scene.new<Msg>(1080.0, 720.0)
+        let app = State {}
+        let args = std.os.args()
+        if args.len() > 0 {
+            let flavor = std.path.host_flavor()
+            let path = if std.path.is_abs_in(flavor, args[0]) {
+                args[0].clone()
+            } else {
+                std.path.join_in(flavor, std.sys.cwd() ?? ".", args[0])
+            }
+            app.path = std.path.normalize_in(flavor, path)
+            ui.dispatch_with(mut scene, mut app, Msg.Refresh, draw_window) { mut s, move msg, move cmds =>
+                update(mut s, msg, mut cmds)
+                move cmds
+            }
+        }
+        win.run_with(mut scene, mut app, 16, draw_window) { mut s, move msg, move cmds =>
+            update(mut s, msg, mut cmds)
+            move cmds
+        }
+        0
+    }
+}

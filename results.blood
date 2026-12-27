@@ -1,0 +1,75 @@
+namespace orbit
+
+fn results(mut v: ui.View<Msg>, s: State, width: f32, height: f32) {
+    let content_h = height - 253.0
+    let wide = width >= 770.0 && content_h >= 180.0
+    let path = short_text(s.path, width - 60.0, 14.0)
+    v.col("summary", ui.Box { h: .Fixed(64.0), gap: 6.0 }) { mut v =>
+        label(mut v, "path", path, 14.0, DIM, false)
+        v.row("totals", ui.Box { gap: 18.0, align: .Center }) { mut v =>
+            label(mut v, "total", size_text(s.scan.total), 30.0, INK, true)
+            if width >= 510.0 { label(mut v, "files", "${s.scan.files} ファイル", 14.0, DIM, false) }
+            if s.scan.skipped > 0 {
+                label(mut v, "skipped", "${s.scan.skipped} 件を除外", 13.0, COLORS[3], true)
+            }
+        }
+    }
+    v.row("panels", ui.Box { h: .Fill, gap: 18.0 }) { mut v =>
+        if wide { map_panel(mut v, s, width - 398.0, content_h) }
+        breakdown(mut v, s, if wide { 332.0 } else { width - 48.0 })
+    }
+}
+
+fn breakdown(mut v: ui.View<Msg>, s: State, width: f32) {
+    let bg = fill(mut v, PANEL, 12.0)
+    let count = s.scan.entries.len()
+    let start = s.page * PAGE_SIZE
+    let end = std.num.min(count, start + PAGE_SIZE)
+    v.col("details", ui.Box { w: .Fixed(width), h: .Fill, pad: ui.Insets.all(14.0), gap: 10.0, style: bg }) { mut v =>
+        v.row("tabs", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            button(mut v, "items", "項目別", .Items, !s.types)
+            button(mut v, "types", "拡張子別", .Types, s.types)
+        }
+        v.scroll("list", ui.Box { h: .Fill, gap: 3.0 }) { mut v =>
+            if s.types {
+                for i in 0..s.scan.exts.len() {
+                    let e: view Ext = s.scan.exts[i]
+                    let title = "${ext_label(e.name)}  ·  ${e.files} 件"
+                    detail_row(mut v, s, width, i, title, e.bytes, false)
+                }
+            } else {
+                for i in start..end {
+                    let e: view Entry = s.scan.entries[i]
+                    detail_row(mut v, s, width, i, e.name, e.bytes, e.folder)
+                }
+            }
+            if count == 0 { label(mut v, "none", "表示できる項目がありません", 13.0, DIM, false) }
+        }
+        if !s.types && count > PAGE_SIZE {
+            v.row("pages", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                label(mut v, "index", "${start + 1} – ${end} / ${count}", 13.0, DIM, false)
+                v.space()
+                if start > 0 { button(mut v, "prev", "前へ", .Page(s.page - 1), false) }
+                if end < count { button(mut v, "next", "次へ", .Page(s.page + 1), false) }
+            }
+        }
+    }
+}
+
+fn detail_row(mut v: ui.View<Msg>, s: State, width: f32, i: u64, name: str, bytes: u64, folder: bool) {
+    let selected = !s.types && s.selected == Option.Some(i)
+    let st = v.style(ui.Style {
+        bg: .Some(rgb(if selected { LINE } else { PANEL }))
+        hover_bg: .Some(rgb(LINE)), radius: 6.0
+    })
+    let color = COLORS[i % 10]
+    v.row_ix(i, ui.Box { h: .Fixed(40.0), align: .Center, gap: 9.0, pad: ui.Insets.xy(7.0, 0.0), style: st }) { mut v =>
+        if !s.types { v.on_click(.Visit(i)) }
+        v.rect("dot", ui.Box { w: .Fixed(10.0), h: .Fixed(10.0), style: fill(mut v, color, 3.0) })
+        let title = short_text(name, width - 170.0, 13.0)
+        let text = if folder { "${title}  ›" } else { title.clone() }
+        label(mut v, "name", text, 13.0, INK, folder)
+        v.space()
+        label(mut v, "size", size_text(bytes), 13.0, DIM, false)
+    }
+}

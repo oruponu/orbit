@@ -1,0 +1,116 @@
+namespace orbit
+
+const BG: u32 = 0x10141D
+const PANEL: u32 = 0x191F2B
+const LINE: u32 = 0x2C3545
+const INK: u32 = 0xF3F6FA
+const DIM: u32 = 0xA3ADC1
+const MINT: u32 = 0x7DE3C0
+const DARK: u32 = 0x101D2A
+const COLORS: [u32; 10] = [
+    0x78DFBE, 0x83BAFF, 0xB4A1F6, 0xFFBB86, 0x72CFDF,
+    0xF496AC, 0xCDDD84, 0x7F9EF7, 0xEAB5ED, 0x93C5AB
+]
+
+fn rgb(value: u32) -> ui.Color { ui.Color.from_rgb(value, 1.0) }
+
+fn fill(mut v: ui.View<Msg>, value: u32, radius: f32) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(rgb(value)), radius })
+}
+
+fn label(mut v: ui.View<Msg>, key: str, text: str, size: f32, color: u32, strong: bool) {
+    let face = if strong { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
+    let st = v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(rgb(color)) })
+    v.text(key, text, st)
+}
+
+fn button(mut v: ui.View<Msg>, key: str, text: str, msg: Msg, primary: bool) {
+    let st = v.style(ui.Style {
+        bg: .Some(rgb(if primary { MINT } else { LINE }))
+        hover_bg: .Some(rgb(if primary { 0xA6F2D9 } else { 0x3D495F }))
+        pressed_bg: .Some(rgb(if primary { 0x57C6A0 } else { 0x475773 }))
+        radius: 8.0, pad: ui.Insets.xy(15.0, 9.0)
+    })
+    v.row(key, ui.Box { w: .Hug, align: .Center, style: st }) { mut v =>
+        v.on_click(msg)
+        label(mut v, "text", text, 13.0, if primary { DARK } else { INK }, true)
+    }
+}
+
+fn mark(mut v: ui.View<Msg>) {
+    v.row("mark", ui.Box { w: .Hug, gap: 3.0 }) { mut v =>
+        v.rect("a", ui.Box { w: .Fixed(14.0), h: .Fixed(28.0), style: fill(mut v, MINT, 4.0) })
+        v.col("right", ui.Box { w: .Hug, gap: 3.0 }) { mut v =>
+            v.rect("b", ui.Box { w: .Fixed(12.0), h: .Fixed(15.0), style: fill(mut v, COLORS[1], 3.0) })
+            v.rect("c", ui.Box { w: .Fixed(12.0), h: .Fixed(10.0), style: fill(mut v, COLORS[2], 3.0) })
+        }
+    }
+}
+
+fn draw_window(s: State, mut v: ui.View<Msg>) {
+    let width = v.width()
+    let height = v.height()
+    let root = fill(mut v, BG, 0.0)
+    v.key(.Char { ch: 'o' }, ui.Mods { cmd: true }, .Choose)
+    v.key(.Escape, ui.Mods {}, .Cancel)
+    v.key(.Backspace, ui.Mods {}, .Up)
+    v.key(.F { n: 5 }, ui.Mods {}, .Refresh)
+    v.col("root", ui.Box { h: .Fill, style: root, pad: ui.Insets.all(24.0), gap: 16.0 }) { mut v =>
+        v.row("toolbar", ui.Box { h: .Fixed(40.0), align: .Center, gap: 12.0 }) { mut v =>
+            mark(mut v)
+            label(mut v, "name", "Orbit", 24.0, INK, true)
+            v.space()
+            if s.target.len > 0 {
+                button(mut v, "cancel", "中断", .Cancel, false)
+            } else if s.scan.ok {
+                if width >= 600.0 {
+                    let parent = parent_of(s.path)
+                    if parent.len > 0 && parent != s.path { button(mut v, "up", "↑  上の階層", .Up, false) }
+                    button(mut v, "refresh", "再スキャン", .Refresh, false)
+                }
+                button(mut v, "choose", "フォルダーを選択", .Choose, true)
+            }
+        }
+        v.rect("line", ui.Box { h: .Fixed(1.0), style: fill(mut v, LINE, 0.0) })
+        if s.target.len > 0 {
+            progress(mut v, s, width)
+        } else if s.scan.ok {
+            results(mut v, s, width, height)
+        } else {
+            welcome(mut v, width, height)
+        }
+        status(mut v, s, width)
+    }
+}
+
+fn status(mut v: ui.View<Msg>, s: State, width: f32) {
+    v.row("status", ui.Box { h: .Fixed(36.0), align: .Center, gap: 12.0 }) { mut v =>
+        if s.notice.len > 0 {
+            label(mut v, "error", short_text(s.notice, width - 48.0, 13.0), 13.0, COLORS[3], false)
+        } else if s.target.len > 0 {
+            label(mut v, "esc", "Esc でスキャンを中断", 13.0, DIM, false)
+        } else if s.scan.ok {
+            if s.selected is .Some(i) {
+                let e: view Entry = s.scan.entries[i]
+                label(mut v, "file", short_text(e.name, width - 340.0, 14.0), 14.0, INK, true)
+                label(mut v, "size", size_text(e.bytes), 13.0, MINT, true)
+            } else if width >= 700.0 {
+                label(mut v, "hint", "フォルダーをクリックして移動   /   Backspace で上の階層へ", 13.0, DIM, false)
+            }
+            v.space()
+            button(mut v, "reveal", "エクスプローラーで表示", .Reveal, false)
+        } else {
+            label(mut v, "hint", "Ctrl + O    フォルダーを選択", 13.0, DIM, false)
+        }
+    }
+}
+
+fn progress(mut v: ui.View<Msg>, s: State, width: f32) {
+    let n = s.work.result.files
+    v.col("progress", ui.Box { h: .Fill, justify: .Center, align: .Center, gap: 16.0 }) { mut v =>
+        label(mut v, "title", "スキャン中", 16.0, MINT, true)
+        label(mut v, "bytes", size_text(s.work.result.total), 42.0, INK, true)
+        label(mut v, "count", "${n} ファイル", 16.0, INK, false)
+        label(mut v, "path", short_text(s.target, width - 64.0, 14.0), 14.0, DIM, false)
+    }
+}
