@@ -21,21 +21,27 @@ blood build orbit.main --release --frozen -o build/Orbit.exe
 .\build\Orbit.exe
 ```
 
-The interface is in Japanese. Select **フォルダーを選択** or pass a path directly, for example `.\build\Orbit.exe .` to scan the current directory.
+Click **Select folder** or **フォルダーを選択**. You can also pass a path directly, for example `.\build\Orbit.exe .` to scan the current directory.
+
+## Language and appearance
+
+Use the globe in the upper-right corner or press **Ctrl+Shift+L** to switch between Japanese and English without restarting a scan. Orbit starts in Japanese on Japanese-language Windows installations and English otherwise. It remembers the selection for the current user under `HKCU\Software\Orbit\Language`. Orbit does not save folder paths or scan results.
+
+Orbit uses the Windows app color mode at launch. The folder picker's title and confirmation button follow the Orbit language. Windows supplies the remaining system dialog labels.
 
 ## Explore a folder
 
 | Action | Control |
 | --- | --- |
 | Choose a folder | Ctrl+O |
-| Enter a subfolder | Click its tile or its row marked with › |
+| Enter a subfolder | Click its tile or the row with a folder icon |
 | Go up one level | Backspace |
 | Refresh the scan | F5 |
 | Stop scanning or clear a file selection | Esc |
-| Locate an item in Explorer | Select a file and click **エクスプローラーで表示** |
-| Switch between items and extensions | **項目別** / **拡張子別** |
+| Locate an item in Explorer | Select a file and click **Show in Explorer** |
+| Switch between items and extensions | **Items** / **Extensions** |
 
-The map groups small items to keep the display readable. The paged list includes zero-byte entries and individual items from grouped tiles. The extension view shows the five largest groups and combines the rest under **その他**.
+The map groups small items to keep the display readable. The paged list includes zero-byte entries and individual items from grouped tiles. The extension view shows the five largest groups and combines the rest under **Other**.
 
 Orbit reads directory entries and file metadata. It sums logical file sizes in binary units, counts hard links once per path, and skips symbolic links, junctions and inaccessible entries. The skipped count appears beside the total. Physical disk allocation can differ, especially for sparse or compressed files.
 
@@ -47,4 +53,4 @@ blood lint --frozen
 blood test --frozen --engine native
 ```
 
-The scanner processes bounded batches of file metadata in parallel and yields between batches to keep the UI responsive. A slow filesystem call can delay cancellation. The scanner, treemap layout and interface are written in Blood. A small [Windows bridge](windows.c) provides the system folder picker and Explorer integration.
+The scanner processes bounded batches of file metadata in parallel and yields between batches to keep the UI responsive. A slow filesystem call can delay cancellation. The scanner, treemap layout and interface are written in Blood. A small [Windows bridge](windows.c) handles the system folder picker, Explorer integration, language preferences and color mode detection.
