@@ -22,7 +22,7 @@ pub struct Scan {
 }
 
 // All descendants of a top-level directory charge their bytes to one row.
-priv struct PendingDir {
+struct PendingDir {
     path: str = "",
     owner: Option<u64> = .None,
     cursor: u64 = 0,
@@ -61,7 +61,7 @@ priv fn record_extension(mut groups: Vec<Ext>, mut index: Map<str, u64>, name: s
     groups[row].bytes = groups[row].bytes.saturating_add(bytes)
 }
 
-priv fn record_page(mut work: ScanWork, move dir: PendingDir, move page: DirectoryPage) {
+fn record_page(mut work: ScanWork, move dir: PendingDir, move page: DirectoryPage) {
     work.result.skipped += page.skipped
     if page.ok { work.result.ok = true }
     for item in move page.entries {
@@ -95,7 +95,7 @@ priv fn record_page(mut work: ScanWork, move dir: PendingDir, move page: Directo
     }
 }
 
-priv fn finish_scan(mut result: Scan) {
+fn finish_scan(mut result: Scan) {
     result.entries.sort_by(|a: Entry, b: Entry| -> std.Ordering {
         b.bytes.cmp(a.bytes).then(a.name.cmp(b.name))
     })
@@ -118,22 +118,17 @@ pub fn cancel_scan(mut work: ScanWork) needs { Directories } {
     work = ScanWork {}
 }
 
-// Resume open directories first so large trees cannot accumulate handles.
-pub fn scan_step(mut work: ScanWork, budget: u64) -> bool needs { Directories, std.tasks.Tasks } {
+// Resume open directories before starting new ones to bound the number of handles.
+fn next_directory(mut work: ScanWork) -> Option<PendingDir> {
+    if (try work.active.pop()) is .Ok(dir) { return .Some(dir) }
+    if (try work.pending.pop()) is .Ok(dir) { return .Some(dir) }
+    .None
+}
+
+pub fn scan_step(mut work: ScanWork) -> bool needs { Directories } {
     if work.finished { return true }
-    let batch: Vec<PendingDir> = []
-    let limit = if budget < 64 { budget } else { 64u64 }
-    while batch.len() < limit {
-        if (try work.active.pop()) is .Ok(dir) { batch.push(dir) }
-        else if (try work.pending.pop()) is .Ok(dir) { batch.push(dir) }
-        else { break }
-    }
-    let pages = std.tasks.for_n_bounded(batch.len(), 12, |i: u64| -> DirectoryPage {
-        let dir: view PendingDir = batch[batch.len() - 1 - i]
-        Directories.read(dir.path, dir.cursor)
-    })
-    for page in move pages {
-        let dir = batch.pop() ?? PendingDir {}
+    if next_directory(mut work) is .Some(dir) {
+        let page = Directories.read(dir.path, dir.cursor)
         record_page(mut work, move dir, move page)
     }
     if work.pending.len() > 0 || work.active.len() > 0 { return false }

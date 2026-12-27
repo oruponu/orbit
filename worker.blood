@@ -6,12 +6,12 @@ service Scanner {
     fn cancel(mut work: ScanWork)
 }
 
-layer InlineScanner: Scanner needs { std.tasks.Tasks, Directories } {
+layer InlineScanner: Scanner needs { Directories } {
     fn start(id: u64, path: str) -> ScanWork { start_scan(path) }
 
     fn poll(id: u64, mut work: ScanWork) -> bool {
         let start = std.perf.now_ns()
-        while !scan_step(mut work, 64) {
+        while !scan_step(mut work) {
             if std.perf.now_ns() - start >= 12000000 { return false }
         }
         true
@@ -61,30 +61,82 @@ layer BackgroundScanner(
     }
 }
 
-fn scan_worker(
+priv const MAX_PENDING: u64 = 64
+priv const READERS: u64 = 12
+
+priv struct ReadPage {
+    dir: PendingDir,
+    page: DirectoryPage,
+}
+
+priv fn read_directories(
+    input: std.sync.Channel<PendingDir>,
+    output: std.sync.Channel<ReadPage>,
+) needs { std.tasks.Tasks, Directories } {
+    let _ = std.tasks.for_n_bounded(READERS, READERS, |_: u64| -> () {
+        while (try input.recv()) is .Ok(dir) {
+            let page = Directories.read(dir.path, dir.cursor)
+            let _ = output.send(ReadPage { dir, page })
+        }
+    })
+}
+
+priv fn run_scan(
+    job: ScanRequest,
     jobs: std.sync.Channel<ScanRequest>,
     updates: std.sync.Channel<ScanUpdate>,
 ) needs { std.tasks.Tasks, Directories } {
-    while (try jobs.recv()) is .Ok(job) {
-        if job.path.len == 0 || jobs.len() > 0 || jobs.is_closed() { continue }
-        let work = start_scan(job.path)
-        let sent = std.perf.now_ns()
+    let input = std.sync.Channel.new<PendingDir>(MAX_PENDING)
+    let output = std.sync.Channel.new<ReadPage>(MAX_PENDING)
+    let work = start_scan(job.path)
+    let sent = std.perf.now_ns()
+    let cancelled = false
+    scope {
+        let readers = fork { read_directories(input, output) }
+        let pending = 0u64
         loop {
-            let done = scan_step(mut work, 64)
-            if jobs.len() > 0 || jobs.is_closed() {
-                cancel_scan(mut work)
-                break
+            while !cancelled && pending < MAX_PENDING {
+                let .Some(dir) = next_directory(mut work) else { break }
+                let _ = input.send(dir)
+                pending += 1
             }
-            if done {
-                let _ = updates.try_send(ScanUpdate { id: job.id, result: work.result, done: true })
-                break
+            if pending == 0 { break }
+            let .Ok(reply) = try output.recv() else { break }
+            pending -= 1
+            if jobs.len() > 0 || jobs.is_closed() { cancelled = true }
+            if cancelled {
+                // Each outstanding read owns its cursor until the reply arrives.
+                if reply.page.cursor != 0 { Directories.close(reply.page.cursor) }
+                continue
             }
+            record_page(mut work, move reply.dir, move reply.page)
             let now = std.perf.now_ns()
             if now - sent >= 50000000 && updates.len() == 0 {
                 let progress = Scan { files: work.result.files, total: work.result.total }
                 let _ = updates.try_send(ScanUpdate { id: job.id, result: progress, done: false })
                 sent = now
             }
+        }
+        std.sync.Channel.close(input)
+        std.tasks.Task.join_ok(move readers)
+    }
+    std.sync.Channel.release(move input)
+    std.sync.Channel.release(move output)
+    if cancelled {
+        cancel_scan(mut work)
+    } else {
+        finish_scan(mut work.result)
+        let _ = updates.try_send(ScanUpdate { id: job.id, result: work.result, done: true })
+    }
+}
+
+fn scan_worker(
+    jobs: std.sync.Channel<ScanRequest>,
+    updates: std.sync.Channel<ScanUpdate>,
+) needs { std.tasks.Tasks, Directories } {
+    while (try jobs.recv()) is .Ok(job) {
+        if job.path.len > 0 && jobs.len() == 0 && !jobs.is_closed() {
+            run_scan(job, jobs, updates)
         }
     }
 }

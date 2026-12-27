@@ -21,30 +21,64 @@ test "a restarted scan ignores late updates from a cancelled scan" {
     }
 }
 
+fn run_worker_once(jobs: std.sync.Channel<ScanRequest>) -> ScanUpdate needs { std.tasks.Tasks, Directories } {
+    let updates = std.sync.Channel.new<ScanUpdate>(0)
+    let reply = ScanUpdate { id: 0, result: Scan {}, done: false }
+    scope {
+        let worker = fork { scan_worker(jobs, updates) }
+        while updates.recv_timeout(5000000000) is .Ok(update) {
+            if update.done {
+                reply = update
+                break
+            }
+        }
+        std.sync.Channel.close(jobs)
+        std.tasks.Task.join_ok(move worker)
+    }
+    std.sync.Channel.release(move updates)
+    reply
+}
+
+priv layer RestartDirectories(
+    jobs: std.sync.Channel<ScanRequest>,
+    closed: std.sync.Channel<u64>,
+): Directories {
+    fn read(path: str, cursor: u64) -> DirectoryPage {
+        if path == "old" {
+            let _ = jobs.try_send(ScanRequest { id: 2, path: "new" })
+            return DirectoryPage { cursor: 42 }
+        }
+        DirectoryPage { entries: [Entry { name: "new.txt", bytes: 3, folder: false }] }
+    }
+
+    fn close(cursor: u64) { let _ = closed.try_send(cursor) }
+}
+
+test "an interrupted read closes its returned cursor before the next scan" {
+    let jobs = std.sync.Channel.new<ScanRequest>(0)
+    let closed = std.sync.Channel.new<u64>(0)
+    let _ = jobs.try_send(ScanRequest { id: 1, path: "old" })
+    provide { std.tasks.PoolTasks, RestartDirectories(jobs, closed) } {
+        let reply = run_worker_once(jobs)
+        assert reply.id == 2 && reply.done && reply.result.total == 3
+    }
+    assert closed.try_recv() is .Ok(handle) && handle == 42
+    assert closed.len() == 0
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move closed)
+}
+
 test "the background worker completes the latest request and stops on close" {
     provide { std.sys.MemFs, MemoryDirectories, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all("dir/sub")?
         std.sys.write_text("dir/sub/file", "abc")?
         let jobs = std.sync.Channel.new<ScanRequest>(0)
-        let updates = std.sync.Channel.new<ScanUpdate>(0)
         let _ = jobs.try_send(ScanRequest { id: 1, path: "missing" })
         let _ = jobs.try_send(ScanRequest { id: 2, path: "dir" })
-        scope {
-            let worker = fork { scan_worker(jobs, updates) }
-            let result = Scan {}
-            while updates.recv_timeout(5000000000) is .Ok(update) {
-                assert update.id == 2
-                if update.done {
-                    result = update.result
-                    break
-                }
-            }
-            std.sync.Channel.close(jobs)
-            std.tasks.Task.join_ok(move worker)
-            assert result.ok && result.total == 3 && result.files == 1
-            assert result.entries[0].name == "sub"
-        }
+        let reply = run_worker_once(jobs)
+        assert reply.id == 2 && reply.done
+        assert reply.result.ok && reply.result.total == 3 && reply.result.files == 1
+        assert reply.result.entries[0].name == "sub"
         std.sync.Channel.release(move jobs)
-        std.sync.Channel.release(move updates)
     }
 }

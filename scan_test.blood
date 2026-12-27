@@ -26,9 +26,17 @@ layer MemoryDirectories: Directories needs { std.sys.Fs } {
     fn close(cursor: u64) {}
 }
 
-priv fn scan_folder(path: str) -> Scan needs { Directories, std.tasks.Tasks } {
+priv fn scan_in_background(path: str) -> Scan needs { Directories, std.tasks.Tasks } {
+    let jobs = std.sync.Channel.new<ScanRequest>(0)
+    let _ = jobs.try_send(ScanRequest { id: 1, path: path.clone() })
+    let reply = run_worker_once(jobs)
+    std.sync.Channel.release(move jobs)
+    reply.result
+}
+
+priv fn scan_folder(path: str) -> Scan needs { Directories } {
     let work = start_scan(path)
-    while !scan_step(mut work, 1024) {}
+    while !scan_step(mut work) {}
     work.result
 }
 
@@ -43,12 +51,12 @@ test "native directory pages preserve totals after cancellation and restart" {
             std.sys.write_text(tmp.join("other/item${i}.txt")?, "a")?
         }
         let work = start_scan(tmp.path())
-        assert !scan_step(mut work, 1)
-        assert !scan_step(mut work, 2)
+        assert !scan_step(mut work)
+        assert !scan_step(mut work)
         assert work.result.files > 0 && work.result.files < 514
         cancel_scan(mut work)
         assert work.result.files == 0
-        let result = scan_folder(tmp.path())
+        let result = scan_in_background(tmp.path())
         assert result.ok && result.skipped == 0 && result.files == 514
         assert result.total == 1028 && result.entries.len() == 2
         assert result.entries[0].name == "資料" && result.entries[0].bytes == 771
@@ -58,7 +66,7 @@ test "native directory pages preserve totals after cancellation and restart" {
     }
 }
 
-test "parallel directory batches agree with one directory at a time" {
+test "concurrent reads match serial totals across more directories than the queue holds" {
     provide { std.sys.MemFs, MemoryDirectories, std.tasks.PoolTasks } {
         for i in 0..72u64 {
             std.sys.Fs.make_dir_all("dir/内${i}/sub")?
@@ -66,12 +74,8 @@ test "parallel directory batches agree with one directory at a time" {
             std.sys.write_text("dir/内${i}/sub/file${i}.${i % 7}", "あ")?
         }
         std.sys.Fs.symlink("file1.bin", "dir/alias")?
-        let serial = start_scan("dir")
-        let parallel = start_scan("dir")
-        while !scan_step(mut serial, 1) {}
-        while !scan_step(mut parallel, 64) {}
-        let a = serial.result
-        let b = parallel.result
+        let a = scan_folder("dir")
+        let b = scan_in_background("dir")
         assert a.ok && b.ok
         assert a.files == 144 && b.files == a.files
         assert a.total == 432 && b.total == a.total
@@ -147,12 +151,12 @@ test "a vanished child does not discard other results between steps" {
         std.sys.Fs.make_dir_all("top/sub")?
         std.sys.write_text("top/readme", "abc")?
         let w = start_scan("top")
-        assert !scan_step(mut w, 1)
+        assert !scan_step(mut w)
         std.sys.Fs.remove_tree("top/sub")?
-        while !scan_step(mut w, 1) {}
+        while !scan_step(mut w) {}
         assert w.result.ok && w.result.skipped == 1
         assert w.result.total == 3 && w.result.files == 1
-        assert scan_step(mut w, 1)
+        assert scan_step(mut w)
         assert w.result.total == 3
     }
 }
