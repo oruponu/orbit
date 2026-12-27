@@ -1,0 +1,50 @@
+namespace orbit
+
+test "a restarted scan ignores late updates from a cancelled scan" {
+    provide { std.sys.MemFs, MemoryDirectories, std.tasks.PoolTasks, InlineScanner } {
+        let jobs = std.sync.Channel.new<ScanRequest>(0)
+        let updates = std.sync.Channel.new<ScanUpdate>(0)
+        provide { BackgroundScanner(jobs, updates, true) } {
+            let first = Scanner.start(1, "old")
+            Scanner.cancel(mut first)
+            let next = Scanner.start(2, "new")
+            let _ = updates.try_send(ScanUpdate { id: 1, result: Scan { files: 99 }, done: true })
+            let _ = updates.try_send(ScanUpdate { id: 2, result: Scan { files: 1 }, done: false })
+            assert !Scanner.poll(2, mut next)
+            assert next.result.files == 1
+            let _ = updates.try_send(ScanUpdate { id: 2, result: Scan { files: 2, ok: true }, done: true })
+            assert Scanner.poll(2, mut next)
+            assert next.result.ok && next.result.files == 2
+        }
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move updates)
+    }
+}
+
+test "the background worker completes the latest request and stops on close" {
+    provide { std.sys.MemFs, MemoryDirectories, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("dir/sub")?
+        std.sys.write_text("dir/sub/file", "abc")?
+        let jobs = std.sync.Channel.new<ScanRequest>(0)
+        let updates = std.sync.Channel.new<ScanUpdate>(0)
+        let _ = jobs.try_send(ScanRequest { id: 1, path: "missing" })
+        let _ = jobs.try_send(ScanRequest { id: 2, path: "dir" })
+        scope {
+            let worker = fork { scan_worker(jobs, updates) }
+            let result = Scan {}
+            while updates.recv_timeout(5000000000) is .Ok(update) {
+                assert update.id == 2
+                if update.done {
+                    result = update.result
+                    break
+                }
+            }
+            std.sync.Channel.close(jobs)
+            std.tasks.Task.join_ok(move worker)
+            assert result.ok && result.total == 3 && result.files == 1
+            assert result.entries[0].name == "sub"
+        }
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move updates)
+    }
+}

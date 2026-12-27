@@ -27,24 +27,21 @@ fn parent_of(path: str) -> str {
     std.path.parent_in(std.path.host_flavor(), path) ?? ""
 }
 
-fn begin(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) {
+fn begin(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs { Scanner } {
     if path.len == 0 { return }
     s.generation += 1
     s.ticks = 0
     s.target = path.clone()
-    s.work = start_scan(path)
+    s.work = Scanner.start(s.generation, path)
     s.notice = .None
     cmds.after(std.time.millis(1), .Step(s.generation))
 }
 
-fn advance(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.tasks.Tasks, Directories } {
-    let start = std.perf.now_ns()
-    while !scan_step(mut s.work, 64) {
-        if std.perf.now_ns() - start >= 12000000 {
-            s.ticks += 1
-            cmds.after(std.time.millis(1), .Step(s.generation))
-            return
-        }
+fn advance(mut s: State, mut cmds: ui.Cmds<Msg>) needs { Scanner } {
+    if !Scanner.poll(s.generation, mut s.work) {
+        s.ticks += 1
+        cmds.after(std.time.millis(16), .Step(s.generation))
+        return
     }
     if s.work.result.ok {
         s.path = s.target.clone()
@@ -60,14 +57,14 @@ fn advance(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.tasks.Tasks, Direct
     s.work = ScanWork {}
 }
 
-fn choose(mut s: State, mut cmds: ui.Cmds<Msg>) needs { OrbitShell } {
+fn choose(mut s: State, mut cmds: ui.Cmds<Msg>) needs { OrbitShell, Scanner } {
     if pick_folder(s.english) is .Some(path) {
         if path.len == 0 { s.notice = .Picker }
         else { begin(mut s, path, mut cmds) }
     }
 }
 
-fn visit(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) {
+fn visit(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) needs { Scanner } {
     if i >= s.scan.entries.len() { return }
     if s.scan.entries[i].folder {
         let next = std.path.join_in(std.path.host_flavor(), s.path, s.scan.entries[i].name)
@@ -80,7 +77,7 @@ fn visit(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
-fn update(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.tasks.Tasks, Directories, OrbitShell } {
+fn update(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Scanner, OrbitShell } {
     if msg is .Language(english) {
         s.english = english
         return
@@ -90,8 +87,8 @@ fn update(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.tasks.Task
         return
     }
     if msg is .Cancel {
+        if s.target.len > 0 { Scanner.cancel(mut s.work) }
         s.target = ""
-        cancel_scan(mut s.work)
         s.selected = .None
         s.notice = .None
         return
@@ -131,32 +128,44 @@ fn update(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.tasks.Task
 }
 
 pub fn main() -> u8 {
-    provide { std.tasks.PoolTasks, ui.WindowHost, std.sys.SystemEnv, std.sys.FsSys, std.sys.SystemFs, OrbitShell, DirectoryApi, WindowsDirectories } {
+    provide { std.tasks.PoolTasks, ui.WindowHost, std.sys.SystemEnv, std.sys.FsSys, OrbitShell, DirectoryApi, WindowsDirectories } {
         let app = State { english: preferred_english(), dark: prefer_dark() }
         let win = ui.Window.open(1080.0, 720.0, "Orbit", if app.dark { .Dark } else { .Light }, .Standard {})
         if !win.is_open() { return 2 }
         defer win.close()
-        let scene = ui.Scene.new<Msg>(1080.0, 720.0)
-        let args = std.os.args()
-        if args.len() > 0 {
-            let flavor = std.path.host_flavor()
-            let path = if std.path.is_abs_in(flavor, args[0]) {
-                args[0].clone()
-            } else {
-                std.path.join_in(flavor, std.sys.cwd() ?? ".", args[0])
+        let threaded = std.tasks.Tasks.width() > 1
+        let jobs = std.sync.Channel.new<ScanRequest>(0)
+        let updates = std.sync.Channel.new<ScanUpdate>(0)
+        scope {
+            let worker = fork { if threaded { scan_worker(jobs, updates) } }
+            provide { InlineScanner, BackgroundScanner(jobs, updates, threaded) } {
+                let scene = ui.Scene.new<Msg>(1080.0, 720.0)
+                let args = std.os.args()
+                if args.len() > 0 {
+                    let flavor = std.path.host_flavor()
+                    let path = if std.path.is_abs_in(flavor, args[0]) {
+                        args[0].clone()
+                    } else {
+                        std.path.join_in(flavor, std.sys.cwd() ?? ".", args[0])
+                    }
+                    app.path = std.path.normalize_in(flavor, path)
+                    ui.dispatch_with(mut scene, mut app, Msg.Refresh, draw_window) { mut s, move msg, move cmds =>
+                        update(mut s, msg, mut cmds)
+                        move cmds
+                    }
+                }
+                win.run_with(mut scene, mut app, 16, draw_window) { mut s, move msg, move cmds =>
+                    if msg is .Language(english) { s.unsaved = !save_english(english) }
+                    update(mut s, msg, mut cmds)
+                    move cmds
+                }
+                if app.target.len > 0 { Scanner.cancel(mut app.work) }
             }
-            app.path = std.path.normalize_in(flavor, path)
-            ui.dispatch_with(mut scene, mut app, Msg.Refresh, draw_window) { mut s, move msg, move cmds =>
-                update(mut s, msg, mut cmds)
-                move cmds
-            }
+            std.sync.Channel.close(jobs)
+            std.tasks.Task.join_ok(move worker)
         }
-        win.run_with(mut scene, mut app, 16, draw_window) { mut s, move msg, move cmds =>
-            if msg is .Language(english) { s.unsaved = !save_english(english) }
-            update(mut s, msg, mut cmds)
-            move cmds
-        }
-        cancel_scan(mut app.work)
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move updates)
         0
     }
 }

@@ -1,0 +1,90 @@
+namespace orbit
+
+service Scanner {
+    fn start(id: u64, path: str) -> ScanWork
+    fn poll(id: u64, mut work: ScanWork) -> bool
+    fn cancel(mut work: ScanWork)
+}
+
+layer InlineScanner: Scanner needs { std.tasks.Tasks, Directories } {
+    fn start(id: u64, path: str) -> ScanWork { start_scan(path) }
+
+    fn poll(id: u64, mut work: ScanWork) -> bool {
+        let start = std.perf.now_ns()
+        while !scan_step(mut work, 64) {
+            if std.perf.now_ns() - start >= 12000000 { return false }
+        }
+        true
+    }
+
+    fn cancel(mut work: ScanWork) { cancel_scan(mut work) }
+}
+
+struct ScanRequest {
+    id: u64,
+    path: str,
+}
+
+struct ScanUpdate {
+    id: u64,
+    result: Scan,
+    done: bool,
+}
+
+layer BackgroundScanner(
+    jobs: std.sync.Channel<ScanRequest>,
+    updates: std.sync.Channel<ScanUpdate>,
+    threaded: bool,
+): Scanner needs { Scanner } {
+    fn start(id: u64, path: str) -> ScanWork {
+        if !threaded { return Scanner.start(id, path) }
+        let _ = jobs.try_send(ScanRequest { id, path: path.clone() })
+        ScanWork {}
+    }
+
+    fn poll(id: u64, mut work: ScanWork) -> bool {
+        if !threaded { return Scanner.poll(id, mut work) }
+        while updates.try_recv() is .Ok(update) {
+            if update.id == id {
+                work.result = update.result
+                if update.done { return true }
+            }
+        }
+        false
+    }
+
+    fn cancel(mut work: ScanWork) {
+        if !threaded { return Scanner.cancel(mut work) }
+        let _ = jobs.try_send(ScanRequest { id: 0, path: "" })
+        while updates.try_recv() is .Ok(_) {}
+        work = ScanWork {}
+    }
+}
+
+fn scan_worker(
+    jobs: std.sync.Channel<ScanRequest>,
+    updates: std.sync.Channel<ScanUpdate>,
+) needs { std.tasks.Tasks, Directories } {
+    while (try jobs.recv()) is .Ok(job) {
+        if job.path.len == 0 || jobs.len() > 0 || jobs.is_closed() { continue }
+        let work = start_scan(job.path)
+        let sent = std.perf.now_ns()
+        loop {
+            let done = scan_step(mut work, 64)
+            if jobs.len() > 0 || jobs.is_closed() {
+                cancel_scan(mut work)
+                break
+            }
+            if done {
+                let _ = updates.try_send(ScanUpdate { id: job.id, result: work.result, done: true })
+                break
+            }
+            let now = std.perf.now_ns()
+            if now - sent >= 50000000 && updates.len() == 0 {
+                let progress = Scan { files: work.result.files, total: work.result.total }
+                let _ = updates.try_send(ScanUpdate { id: job.id, result: progress, done: false })
+                sent = now
+            }
+        }
+    }
+}
