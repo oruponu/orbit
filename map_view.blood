@@ -1,13 +1,13 @@
 namespace orbit
 
-fn welcome(mut v: ui.View<Msg>, width: f32, height: f32) {
+fn welcome(mut v: ui.View<Msg>, s: State, width: f32, height: f32) {
     v.row("welcome", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 62.0 }) { mut v =>
         v.col("intro", ui.Box { w: .Hug, gap: 16.0 }) { mut v =>
-            label(mut v, "kicker", "DISK USAGE", 13.0, MINT, true)
-            label(mut v, "title", "容量の内訳をひと目で", if width >= 600.0 { 32.0 } else { 23.0 }, INK, true)
-            label(mut v, "detail", "ファイルやフォルダーの大きさを面積で表示します。", 14.0, DIM, false)
+            label(mut v, "kicker", s.tr(.Usage), 13.0, MINT, true)
+            label(mut v, "title", s.tr(.Intro), if width >= 600.0 { 32.0 } else { 23.0 }, INK, true)
+            label(mut v, "detail", s.tr(.Description), 14.0, DIM, false)
             v.spacer("gap", .Fixed(1.0), .Fixed(4.0))
-            button(mut v, "choose", "フォルダーを選択", .Choose, true)
+            button(mut v, "choose", s.tr(.Choose), .Choose, true)
         }
         if width >= 870.0 && height >= 490.0 {
             let w = if width >= 1000.0 { 390.0f32 } else { 300.0f32 }
@@ -54,9 +54,9 @@ fn draw_tile(mut v: ui.View<Msg>, s: State, t: Tile) {
             if !s.types { v.on_click(if group { Msg.Page(i / PAGE_SIZE) } else { Msg.Visit(i) }) }
             if w >= 50.0 && h >= 33.0 {
                 let name = if s.types {
-                    ext_label(s.scan.exts[i].name)
+                    s.ext_label(s.scan.exts[i].name)
                 } else if group {
-                    "その他 ${t.count} 件"
+                    s.other_items(t.count)
                 } else { s.scan.entries[i].name.clone() }
                 let size = if big { 19.0f32 } else { 13.0f32 }
                 let suffix = if !s.types && !group && s.scan.entries[i].folder && w >= 90.0 { "  ›" } else { "" }
@@ -79,7 +79,7 @@ fn draw_tile(mut v: ui.View<Msg>, s: State, t: Tile) {
 fn map_panel(mut v: ui.View<Msg>, s: State, width: f32, height: f32) {
     if s.scan.total == 0 {
         v.col("empty", ui.Box { w: .Fixed(width), h: .Fill, align: .Center, justify: .Center, style: fill(mut v, PANEL, 10.0) }) { mut v =>
-            let text = if s.scan.entries.len() == 0 { "表示できる項目がありません" } else { "すべての項目が 0 B です" }
+            let text = if s.scan.entries.len() == 0 { s.tr(.Empty) } else { s.tr(.AllZero) }
             label(mut v, "hint", text, 15.0, DIM, false)
         }
         return

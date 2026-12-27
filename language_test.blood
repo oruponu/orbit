@@ -1,0 +1,39 @@
+namespace orbit
+
+test "switching languages keeps an active scan and translates its status" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OrbitShell } {
+        let s = State { path: "資料", selected: .Some(0), page: 2 }
+        let cmds = ui.Cmds.new<Msg>()
+        begin(mut s, "資料", mut cmds)
+        let id = s.generation
+        assert s.tr(.Scanning) == "スキャン中…"
+        update(mut s, .Language(true), mut cmds)
+        assert s.tr(.Scanning) == "Scanning…"
+        assert s.target == "資料" && s.generation == id
+        assert s.page == 2 && s.selected == Option.Some(0u64)
+        update(mut s, .Step(id), mut cmds)
+        assert s.notice_text().contains("Could not read folder")
+        update(mut s, .Language(false), mut cmds)
+        assert s.notice_text().contains("読み取れませんでした")
+        assert s.notice_text().contains("資料")
+    }
+}
+
+test "localized counters and extension groups preserve file names" {
+    let s = State {}
+    assert s.file_count(3) == "3 ファイル"
+    assert s.ext_label("No extension") == "拡張子なし"
+    assert s.ext_label("Other") == "その他"
+    s.english = true
+    assert s.file_count(0) == "0 files"
+    assert s.file_count(1) == "1 file"
+    assert s.file_count(2) == "2 files"
+    assert s.ext_label("Other") == "Other"
+    assert s.ext_label(".データ") == ".データ"
+    assert s.skipped_count(1) == "1 skipped"
+    assert s.other_items(2) == "Other (2)"
+    s.notice = .Picker
+    assert s.notice_text().contains("folder picker")
+    s.notice = .Explorer
+    assert s.notice_text().contains("File Explorer")
+}

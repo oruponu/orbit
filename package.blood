@@ -1,6 +1,6 @@
 Package {
     name: "orbit"
-    version: "0.1.0"
+    version: "0.2.0"
     toolchain: "0.0.24"
     entry: "orbit.main"
     windows: Windows {
@@ -9,11 +9,14 @@ Package {
         description: "Disk usage visualizer"
     }
     ffi: Ffi {
-        symbols: ["orbit_pick_folder", "orbit_reveal"]
+        symbols: [
+            "orbit_preferred_english", "orbit_save_english", "orbit_prefer_dark",
+            "orbit_pick_folder", "orbit_reveal"
+        ]
         windows: Link {
             c_sources: ["windows.c"]
             c_flags: ["-std=c11", "-Wall", "-Wextra"]
-            libs: ["shell32", "ole32", "user32", "uuid"]
+            libs: ["shell32", "ole32", "user32", "uuid", "advapi32"]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
         }
     }

@@ -52,6 +52,7 @@ fn draw_window(s: State, mut v: ui.View<Msg>) {
     let height = v.height()
     let root = fill(mut v, BG, 0.0)
     v.key(.Char { ch: 'o' }, ui.Mods { cmd: true }, .Choose)
+    v.key(.Char { ch: 'l' }, ui.Mods { cmd: true, shift: true }, .Language(!s.english))
     v.key(.Escape, ui.Mods {}, .Cancel)
     v.key(.Backspace, ui.Mods {}, .Up)
     v.key(.F { n: 5 }, ui.Mods {}, .Refresh)
@@ -61,15 +62,16 @@ fn draw_window(s: State, mut v: ui.View<Msg>) {
             label(mut v, "name", "Orbit", 24.0, INK, true)
             v.space()
             if s.target.len > 0 {
-                button(mut v, "cancel", "中断", .Cancel, false)
+                button(mut v, "cancel", s.tr(.Cancel), .Cancel, false)
             } else if s.scan.ok {
                 if width >= 600.0 {
                     let parent = parent_of(s.path)
-                    if parent.len > 0 && parent != s.path { button(mut v, "up", "↑  上の階層", .Up, false) }
-                    button(mut v, "refresh", "再スキャン", .Refresh, false)
+                    if parent.len > 0 && parent != s.path { button(mut v, "up", s.tr(.Up), .Up, false) }
+                    button(mut v, "refresh", s.tr(.Refresh), .Refresh, false)
                 }
-                button(mut v, "choose", "フォルダーを選択", .Choose, true)
+                button(mut v, "choose", s.tr(.Choose), .Choose, true)
             }
+            button(mut v, "language", if s.english { "日本語" } else { "English" }, .Language(!s.english), false)
         }
         v.rect("line", ui.Box { h: .Fixed(1.0), style: fill(mut v, LINE, 0.0) })
         if s.target.len > 0 {
@@ -77,7 +79,7 @@ fn draw_window(s: State, mut v: ui.View<Msg>) {
         } else if s.scan.ok {
             results(mut v, s, width, height)
         } else {
-            welcome(mut v, width, height)
+            welcome(mut v, s, width, height)
         }
         status(mut v, s, width)
     }
@@ -85,24 +87,25 @@ fn draw_window(s: State, mut v: ui.View<Msg>) {
 
 fn status(mut v: ui.View<Msg>, s: State, width: f32) {
     v.row("status", ui.Box { h: .Fixed(36.0), align: .Center, gap: 12.0 }) { mut v =>
-        if s.notice.len > 0 {
-            label(mut v, "error", short_text(s.notice, width - 48.0, 13.0), 13.0, COLORS[3], false)
+        let notice = s.notice_text()
+        if notice.len > 0 {
+            label(mut v, "error", short_text(notice, width - 48.0, 13.0), 13.0, COLORS[3], false)
         } else if s.target.len > 0 {
-            label(mut v, "esc", "Esc でスキャンを中断", 13.0, DIM, false)
+            label(mut v, "esc", s.tr(.CancelHint), 13.0, DIM, false)
         } else if s.scan.ok {
             if s.selected is .Some(i) {
                 let e: view Entry = s.scan.entries[i]
                 label(mut v, "file", short_text(e.name, width - 340.0, 14.0), 14.0, INK, true)
                 label(mut v, "size", size_text(e.bytes), 13.0, MINT, true)
             } else if s.types && width >= 550.0 {
-                label(mut v, "hint", "使用量の上位5種類とその他の拡張子", 13.0, DIM, false)
+                label(mut v, "hint", s.tr(.TypesHint), 13.0, DIM, false)
             } else if width >= 700.0 {
-                label(mut v, "hint", "フォルダーをクリックして移動   /   Backspace で上の階層へ", 13.0, DIM, false)
+                label(mut v, "hint", s.tr(.NavigateHint), 13.0, DIM, false)
             }
             v.space()
-            button(mut v, "reveal", "エクスプローラーで表示", .Reveal, false)
+            button(mut v, "reveal", s.tr(.Reveal), .Reveal, false)
         } else {
-            label(mut v, "hint", "Ctrl + O    フォルダーを選択", 13.0, DIM, false)
+            label(mut v, "hint", "Ctrl + O    ${s.tr(.Choose)}", 13.0, DIM, false)
         }
     }
 }
@@ -110,7 +113,7 @@ fn status(mut v: ui.View<Msg>, s: State, width: f32) {
 fn progress(mut v: ui.View<Msg>, s: State, width: f32) {
     let n = s.work.result.files
     v.col("progress", ui.Box { h: .Fill, justify: .Center, align: .Center, gap: 16.0 }) { mut v =>
-        label(mut v, "title", "スキャン中", 16.0, MINT, true)
+        label(mut v, "title", s.tr(.Scanning), 16.0, MINT, true)
         label(mut v, "bytes", size_text(s.work.result.total), 42.0, INK, true)
         let phase = s.ticks % 100
         let x = if phase < 50 { phase } else { 100 - phase }
@@ -119,7 +122,7 @@ fn progress(mut v: ui.View<Msg>, s: State, width: f32) {
             v.spacer("offset", .Fixed(x.to_f32() * 4.0), .Fixed(1.0))
             v.rect("pulse", ui.Box { w: .Fixed(60.0), h: .Fill, style: fill(mut v, MINT, 3.0) })
         }
-        label(mut v, "count", "${n} ファイル", 16.0, INK, false)
+        label(mut v, "count", s.file_count(n), 16.0, INK, false)
         label(mut v, "path", short_text(s.target, width - 64.0, 14.0), 14.0, DIM, false)
     }
 }

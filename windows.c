@@ -8,9 +8,37 @@
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
+
+static const WCHAR settings_key[] = L"Software\\Orbit";
+
+int32_t orbit_preferred_english(void) {
+    WCHAR language[3] = {0};
+    DWORD bytes = sizeof(language);
+    if (RegGetValueW(HKEY_CURRENT_USER, settings_key, L"Language", RRF_RT_REG_SZ,
+                     NULL, language, &bytes) == ERROR_SUCCESS && bytes == sizeof(language)) {
+        if (wcscmp(language, L"en") == 0) return 1;
+        if (wcscmp(language, L"ja") == 0) return 0;
+    }
+    return PRIMARYLANGID(GetUserDefaultUILanguage()) != LANG_JAPANESE;
+}
+
+int32_t orbit_save_english(int32_t english) {
+    const WCHAR *language = english ? L"en" : L"ja";
+    return RegSetKeyValueW(HKEY_CURRENT_USER, settings_key, L"Language", REG_SZ,
+                           language, sizeof(L"en")) == ERROR_SUCCESS;
+}
+
+int32_t orbit_prefer_dark(void) {
+    const WCHAR key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+    DWORD light = 1;
+    DWORD bytes = sizeof(light);
+    return RegGetValueW(HKEY_CURRENT_USER, key, L"AppsUseLightTheme", RRF_RT_REG_DWORD,
+                        NULL, &light, &bytes) == ERROR_SUCCESS && light == 0;
+}
 
 // Return the UTF-8 length, 0 on cancellation, or -1 on error.
-int32_t orbit_pick_folder(uint8_t *out, size_t capacity) {
+int32_t orbit_pick_folder(uint8_t *out, size_t capacity, int32_t english) {
     if (!out || !capacity || capacity > INT_MAX) return -1;
     if (FAILED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return -1;
 
@@ -25,6 +53,8 @@ int32_t orbit_pick_folder(uint8_t *out, size_t capacity) {
     options |= FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST |
                FOS_NOCHANGEDIR | FOS_DONTADDTORECENT;
     if (FAILED(IFileOpenDialog_SetOptions(dialog, options))) goto done;
+    IFileOpenDialog_SetTitle(dialog, english ? L"Select a folder" : L"フォルダーの選択");
+    IFileOpenDialog_SetOkButtonLabel(dialog, english ? L"Select Folder" : L"フォルダーを選択");
     hr = IFileOpenDialog_Show(dialog, GetActiveWindow());
     if (hr == HRESULT_FROM_WIN32(ERROR_CANCELLED)) result = 0;
     if (FAILED(hr) || FAILED(IFileOpenDialog_GetResult(dialog, &item))) goto done;

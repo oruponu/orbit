@@ -3,7 +3,7 @@ namespace orbit
 @derive(Copy, Eq)
 enum Msg {
     Choose, Refresh, Up, Cancel, Step(u64), Visit(u64), Reveal,
-    Items, Types, Page(u64)
+    Items, Types, Page(u64), Language(bool)
 }
 
 struct State {
@@ -17,7 +17,9 @@ struct State {
     selected: Option<u64> = .None
     types: bool = false
     page: u64 = 0
-    notice: str = ""
+    notice: Notice = .None
+    english: bool = false
+    unsaved: bool = false
 }
 
 fn parent_of(path: str) -> str {
@@ -30,7 +32,7 @@ fn begin(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) {
     s.ticks = 0
     s.target = path.clone()
     s.work = start_scan(path)
-    s.notice = ""
+    s.notice = .None
     cmds.after(std.time.millis(1), .Step(s.generation))
 }
 
@@ -51,15 +53,15 @@ fn advance(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.tasks.Tasks, std.sy
         s.page = 0
         s.types = false
     } else {
-        s.notice = "フォルダーを読み取れませんでした  ${s.target}"
+        s.notice = .Read(s.target.clone())
     }
     s.target = ""
     s.work = ScanWork {}
 }
 
 fn choose(mut s: State, mut cmds: ui.Cmds<Msg>) needs { OrbitShell } {
-    if pick_folder() is .Some(path) {
-        if path.len == 0 { s.notice = "フォルダー選択画面を開けませんでした" }
+    if pick_folder(s.english) is .Some(path) {
+        if path.len == 0 { s.notice = .Picker }
         else { begin(mut s, path, mut cmds) }
     }
 }
@@ -73,11 +75,15 @@ fn visit(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) {
         s.selected = .Some(i)
         s.page = i / PAGE_SIZE
         s.types = false
-        s.notice = ""
+        s.notice = .None
     }
 }
 
 fn update(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.tasks.Tasks, std.sys.Fs, OrbitShell } {
+    if msg is .Language(english) {
+        s.english = english
+        return
+    }
     if msg is .Step(id) {
         if id == s.generation && s.target.len > 0 { advance(mut s, mut cmds) }
         return
@@ -86,7 +92,7 @@ fn update(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.tasks.Task
         s.target = ""
         s.work = ScanWork {}
         s.selected = .None
-        s.notice = ""
+        s.notice = .None
         return
     }
     if s.target.len > 0 { return }
@@ -116,7 +122,7 @@ fn update(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.tasks.Task
                 .None => s.path.clone()
             }
             if !reveal(path) {
-                s.notice = "エクスプローラーで表示できませんでした"
+                s.notice = .Explorer
             }
         }
         _ => {}
@@ -129,7 +135,7 @@ pub fn main() -> u8 {
         if !win.is_open() { return 2 }
         defer win.close()
         let scene = ui.Scene.new<Msg>(1080.0, 720.0)
-        let app = State {}
+        let app = State { english: preferred_english() }
         let args = std.os.args()
         if args.len() > 0 {
             let flavor = std.path.host_flavor()
@@ -145,6 +151,7 @@ pub fn main() -> u8 {
             }
         }
         win.run_with(mut scene, mut app, 16, draw_window) { mut s, move msg, move cmds =>
+            if msg is .Language(english) { s.unsaved = !save_english(english) }
             update(mut s, msg, mut cmds)
             move cmds
         }

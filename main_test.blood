@@ -41,7 +41,7 @@ test "navigation replaces results only after a successful scan" {
         std.sys.Fs.remove_tree("root/sub")?
         update(mut s, .Visit(0), mut cmds)
         update(mut s, .Step(s.generation), mut cmds)
-        assert s.path == "root" && s.scan.total == 3 && s.notice.len > 0
+        assert s.path == "root" && s.scan.total == 3 && s.notice is .Read(_)
     }
 }
 

@@ -1,15 +1,30 @@
 namespace orbit
 
 pub extern service OrbitShell {
-    fn pick(mut out: [u8]) -> i32 = "orbit_pick_folder"
+    fn preferred_english() -> i32 = "orbit_preferred_english"
+    fn save_english(english: i32) -> i32 = "orbit_save_english"
+    fn prefer_dark() -> i32 = "orbit_prefer_dark"
+    fn pick(mut out: [u8], english: i32) -> i32 = "orbit_pick_folder"
     fn reveal(path: [u8]) -> i32 = "orbit_reveal"
 }
 
+pub fn preferred_english() -> bool needs { OrbitShell } {
+    OrbitShell.preferred_english() == 1
+}
+
+pub fn save_english(english: bool) -> bool needs { OrbitShell } {
+    OrbitShell.save_english(if english { 1 } else { 0 }) == 1
+}
+
+pub fn prefer_dark() -> bool needs { OrbitShell } {
+    OrbitShell.prefer_dark() == 1
+}
+
 // A UTF-16 path can contain 32,767 code units, each at most three UTF-8 bytes.
-pub fn pick_folder() -> Option<str> needs { OrbitShell } {
+pub fn pick_folder(english: bool) -> Option<str> needs { OrbitShell } {
     let raw = std.bytes.Bytes.zeroed(98304)
     let out = raw.slice_mut(0, raw.len())
-    let n = OrbitShell.pick(mut out)
+    let n = OrbitShell.pick(mut out, if english { 1 } else { 0 })
     if n == 0 { return .None }
     if n < 0 || n.to_u64() >= raw.len() { return .Some("") }
     raw.truncate(n.to_u64())

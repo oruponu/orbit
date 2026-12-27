@@ -8,9 +8,9 @@ fn results(mut v: ui.View<Msg>, s: State, width: f32, height: f32) {
         label(mut v, "path", path, 14.0, DIM, false)
         v.row("totals", ui.Box { gap: 18.0, align: .Center }) { mut v =>
             label(mut v, "total", size_text(s.scan.total), 30.0, INK, true)
-            if width >= 510.0 { label(mut v, "files", "${s.scan.files} ファイル", 14.0, DIM, false) }
+            if width >= 510.0 { label(mut v, "files", s.file_count(s.scan.files), 14.0, DIM, false) }
             if s.scan.skipped > 0 {
-                label(mut v, "skipped", "${s.scan.skipped} 件を除外", 13.0, COLORS[3], true)
+                label(mut v, "skipped", s.skipped_count(s.scan.skipped), 13.0, COLORS[3], true)
             }
         }
     }
@@ -27,14 +27,14 @@ fn breakdown(mut v: ui.View<Msg>, s: State, width: f32) {
     let end = std.num.min(count, start + PAGE_SIZE)
     v.col("details", ui.Box { w: .Fixed(width), h: .Fill, pad: ui.Insets.all(14.0), gap: 10.0, style: bg }) { mut v =>
         v.row("tabs", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            button(mut v, "items", "項目別", .Items, !s.types)
-            button(mut v, "types", "拡張子別", .Types, s.types)
+            button(mut v, "items", s.tr(.Items), .Items, !s.types)
+            button(mut v, "types", s.tr(.Types), .Types, s.types)
         }
         v.scroll("list", ui.Box { h: .Fill, gap: 3.0 }) { mut v =>
             if s.types {
                 for i in 0..s.scan.exts.len() {
                     let e: view Ext = s.scan.exts[i]
-                    let title = "${ext_label(e.name)}  ·  ${e.files} 件"
+                    let title = "${s.ext_label(e.name)}  ·  ${s.file_count(e.files)}"
                     detail_row(mut v, s, width, i, title, e.bytes, false)
                 }
             } else {
@@ -43,14 +43,14 @@ fn breakdown(mut v: ui.View<Msg>, s: State, width: f32) {
                     detail_row(mut v, s, width, i, e.name, e.bytes, e.folder)
                 }
             }
-            if count == 0 { label(mut v, "none", "表示できる項目がありません", 13.0, DIM, false) }
+            if count == 0 { label(mut v, "none", s.tr(.Empty), 13.0, DIM, false) }
         }
         if !s.types && count > PAGE_SIZE {
             v.row("pages", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                 label(mut v, "index", "${start + 1} – ${end} / ${count}", 13.0, DIM, false)
                 v.space()
-                if start > 0 { button(mut v, "prev", "前へ", .Page(s.page - 1), false) }
-                if end < count { button(mut v, "next", "次へ", .Page(s.page + 1), false) }
+                if start > 0 { button(mut v, "prev", s.tr(.Previous), .Page(s.page - 1), false) }
+                if end < count { button(mut v, "next", s.tr(.Next), .Page(s.page + 1), false) }
             }
         }
     }
