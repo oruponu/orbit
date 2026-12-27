@@ -3,13 +3,18 @@ Package {
     version: "0.1.0"
     toolchain: "0.0.24"
     entry: "orbit.main"
-    windows: Windows { product: "Orbit", description: "Disk usage visualizer" }
+    windows: Windows {
+        icon: "orbit.ico"
+        product: "Orbit"
+        description: "Disk usage visualizer"
+    }
     ffi: Ffi {
         symbols: ["orbit_pick_folder", "orbit_reveal"]
         windows: Link {
             c_sources: ["windows.c"]
             c_flags: ["-std=c11", "-Wall", "-Wextra"]
             libs: ["shell32", "ole32", "user32", "uuid"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
         }
     }
     deps: [
